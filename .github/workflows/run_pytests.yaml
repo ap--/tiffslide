@@ -8,6 +8,9 @@ on:
       - v*.*.*
   pull_request: {}
 
+permissions:
+  contents: read
+
 jobs:
   # RUN PYTEST ON TIFFSLIDE SOURCE
   tests:
@@ -27,15 +30,15 @@ jobs:
             python-version: "3.12"
     steps:
       - name: Checkout TiffSlide
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install TiffSlide
         run: python -m pip install -e .[dev]
       - name: Cache tiffslide/tests/data
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: tiffslide/tests/data
           key: downloaded-slides
@@ -47,9 +50,9 @@ jobs:
     name: mypy type analysis
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: 3.12
       - name: Install dependencies
@@ -60,67 +63,80 @@ jobs:
         run: |
           mypy --install-types --non-interactive --python-version=3.12 tiffslide
 
-  # DEPLOY TIFFSLIDE TO TEST.PYPI ON SUCCESS
-  testdeploy:
+  # BUILD TIFFSLIDE DISTRIBUTIONS ON SUCCESS
+  build:
     needs: [tests, typing]
-    name: deploy to test.pypi
+    name: build distributions
     runs-on: ubuntu-latest
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          persist-credentials: false
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: 3.12
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install wheel "setuptools_scm>=6.2" build
+          python -m pip install "setuptools_scm>=6.2" build
       # we'll have to remove local_scheme for pushes to test.pypi pep440
       - name: Get version without local_scheme
-        id: non_local_version
+        if: github.ref == 'refs/heads/main'
         run: |
-          python -m setuptools_scm | awk -F+ '{print "version="$1}' >> "$GITHUB_OUTPUT"
+          python -m setuptools_scm | awk -F+ '{print "SETUPTOOLS_SCM_PRETEND_VERSION="$1}' >> "$GITHUB_ENV"
       - name: Build a binary wheel and a source tarball
-        env:
-          SETUPTOOLS_SCM_PRETEND_VERSION: ${{ steps.non_local_version.outputs.version }}
         run: |
           python -m build .
-      # push all versions on master to test.pypi.org
+      - name: Store the distributions
+        uses: actions/upload-artifact@v7
+        with:
+          name: python-package-distributions
+          path: dist/
+
+  # DEPLOY TIFFSLIDE TO TEST.PYPI VIA TRUSTED PUBLISHING
+  testdeploy:
+    needs: [build]
+    name: deploy to test.pypi
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    environment:
+      name: testpypi
+      url: https://test.pypi.org/p/tiffslide
+    permissions:
+      id-token: write
+    steps:
+      - name: Download the distributions
+        uses: actions/download-artifact@v8
+        with:
+          name: python-package-distributions
+          path: dist/
+      # push all versions on main to test.pypi.org
       - name: Publish package to TestPyPI
         continue-on-error: true
         uses: pypa/gh-action-pypi-publish@release/v1
         with:
-          user: __token__
-          password: ${{ secrets.test_pypi_password }}
-          repository_url: https://test.pypi.org/legacy/
+          repository-url: https://test.pypi.org/legacy/
 
-  # DEPLOY TIFFSLIDE TO PYPI ON SUCCESS
+  # DEPLOY TIFFSLIDE TO PYPI VIA TRUSTED PUBLISHING
   deploy:
-    needs: [tests, typing]
+    needs: [build]
     name: deploy to pypi
     runs-on: ubuntu-latest
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags')
+    environment:
+      name: pypi
+      url: https://pypi.org/p/tiffslide
+    permissions:
+      id-token: write
     steps:
-      - uses: actions/checkout@v4
+      - name: Download the distributions
+        uses: actions/download-artifact@v8
         with:
-          fetch-depth: 0
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: 3.12
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install build
-      - name: Build a binary wheel and a source tarball
-        run: |
-          python -m build .
+          name: python-package-distributions
+          path: dist/
       # push all tagged versions to pypi.org
       - name: Publish package to PyPI
         uses: pypa/gh-action-pypi-publish@release/v1
-        with:
-          user: __token__
-          password: ${{ secrets.pypi_password }}
