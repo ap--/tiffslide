@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - `tiffslide`: support `imagecodecs>=2026.11.11` in the non-tiff fallback,
   which replaced `imread(..., return_codec=True)` with `imread(..., info=True)`
+- `tests`: download the openslide test slide from mirrors if
+  `openslide.cs.cmu.edu` is unreachable
 
 ### Changed
 - `tiffslide`: development moved to [ap--/tiffslide](https://github.com/ap--/tiffslide),
