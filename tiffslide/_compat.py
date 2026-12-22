@@ -6,6 +6,7 @@ compatibility layer to support loading non-tiff images
 
 from __future__ import annotations
 
+import inspect
 import json
 import os.path
 import sys
@@ -35,6 +36,20 @@ __all__ = [
     "NotTiffFile",
 ]
 
+# imagecodecs>=2026.11.11 replaced imread's `return_codec` with `info`
+_IMREAD_SUPPORTS_INFO = "info" in inspect.signature(imread).parameters
+
+
+def _imread_with_codec_name(arg: Any) -> tuple[NDArray[Any], str]:
+    """decode an image via imagecodecs and return it with the decoder name"""
+    if _IMREAD_SUPPORTS_INFO:
+        array, info = imread(arg, info=True)
+        codec = info.get("_codec")
+        return array, f"{codec}_decode" if codec else "unknown"
+    else:
+        array, codec_func = imread(arg, return_codec=True)
+        return array, codec_func.__name__
+
 
 class NotTiffFile:
     def __init__(
@@ -56,9 +71,9 @@ class NotTiffFile:
                 name = arg.fullname
         self.filename = name
 
-        array, codec = imread(arg, return_codec=True)
+        array, codec = _imread_with_codec_name(arg)
 
-        self.pages = [NotTiffPage(array, codec=codec.__name__)]
+        self.pages = [NotTiffPage(array, codec=codec)]
         self.series = [NotTiffPageSeries(self.pages)]
 
     def close(self) -> None:
