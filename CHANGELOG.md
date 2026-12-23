@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - `tiffslide`: development moved to [ap--/tiffslide](https://github.com/ap--/tiffslide),
   since `Bayer-Group/tiffslide` was seemingly taken private or removed
-- `ci`: publish to PyPI and TestPyPI via trusted publishing
+- `ci`: publish to PyPI via trusted publishing
 - `ci`: update GitHub Actions to their latest major versions
 
 ## [4.0.0] - 2026-07-03
