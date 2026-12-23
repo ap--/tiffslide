@@ -3,7 +3,7 @@
 To run the benchmarks first install the dev environment
 
 ```shell
-git clone https://github.com/bayer-science-for-a-better-life/tiffslide.git
+git clone https://github.com/ap--/tiffslide.git
 cd tiffslide
 python -m venv venv
 source venv/bin/activate

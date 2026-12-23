@@ -2,11 +2,16 @@
 
 [![PyPI Version](https://img.shields.io/pypi/v/tiffslide)](https://pypi.org/project/tiffslide/)
 [![Conda (channel only)](https://img.shields.io/conda/vn/conda-forge/tiffslide?label=conda)](https://anaconda.org/conda-forge/tiffslide)
-[![tiffslide ci](https://github.com/bayer-science-for-a-better-life/tiffslide/actions/workflows/run_pytests.yaml/badge.svg)](https://github.com/bayer-science-for-a-better-life/tiffslide/actions/workflows/run_pytests.yaml)
-[![GitHub issues](https://img.shields.io/github/issues/bayer-science-for-a-better-life/tiffslide)](https://github.com/bayer-science-for-a-better-life/tiffslide/issues)
+[![tiffslide ci](https://github.com/ap--/tiffslide/actions/workflows/run_pytests.yaml/badge.svg)](https://github.com/ap--/tiffslide/actions/workflows/run_pytests.yaml)
+[![GitHub issues](https://img.shields.io/github/issues/ap--/tiffslide)](https://github.com/ap--/tiffslide/issues)
 [![PyPI - Downloads](https://img.shields.io/pypi/dm/tiffslide?label=pypi)](https://pypi.org/project/tiffslide/)
-[![PyPI - Python Version](https://img.shields.io/pypi/pyversions/tiffslide)](https://github.com/bayer-science-for-a-better-life/tiffslide)
+[![PyPI - Python Version](https://img.shields.io/pypi/pyversions/tiffslide)](https://github.com/ap--/tiffslide)
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.6327079.svg)](https://doi.org/10.5281/zenodo.6327079)
+
+> [!NOTE]
+> The original repository `Bayer-Group/tiffslide` (formerly `bayer-science-for-a-better-life/tiffslide`)
+> was seemingly taken private or removed. Development of `tiffslide` continues here at
+> [ap--/tiffslide](https://github.com/ap--/tiffslide). Please open new issues and pull requests in this repository.
 
 Welcome to `tiffslide` :wave:, a [tifffile](https://github.com/cgohlke/tifffile/) based
 drop-in replacement for [openslide-python](https://github.com/openslide/openslide-python).
@@ -19,7 +24,7 @@ unintuitive, slow, or if it's drop-in behavior differs from what you expect,
 it's a bug in `tiffslide`. Feel free to report any issues or feature requests in
 the issue tracker!
 
-Development [happens on github](https://github.com/bayer-science-for-a-better-life/tiffslide) :octocat:
+Development [happens on github](https://github.com/ap--/tiffslide) :octocat:
 
 
 ## Notes
@@ -125,14 +130,14 @@ in two different ways:
 
 With conda:
 
-1. Clone tiffslide `git clone https://github.com/bayer-science-for-a-better-life/tiffslide.git`
+1. Clone tiffslide `git clone https://github.com/ap--/tiffslide.git`
 2. `cd tiffslide`
 3. `conda env create -f environment.devenv.yml`
 4. Activate the environment `conda activate tiffslide`
 
 Without conda:
 
-1. Clone tiffslide `git clone https://github.com/bayer-science-for-a-better-life/tiffslide.git`
+1. Clone tiffslide `git clone https://github.com/ap--/tiffslide.git`
 2. `cd tiffslide`
 3. `python -m venv venv && source venv/bin/activate && python -m pip install -U pip`
 4. `pip install -e .[dev]`
@@ -184,4 +189,4 @@ _([Santi](https://github.com/sdvillal) is happy to help you setting up pycharm i
 
 Build with love by Andreas Poehlmann and Santi Villalba from the _Machine Learning Research_ group at Bayer.
 
-`tiffslide`: copyright 2020 Bayer AG, licensed under [BSD](https://github.com/bayer-science-for-a-better-life/tiffslide/blob/master/LICENSE)
+`tiffslide`: copyright 2020 Bayer AG, 2026 Andreas Poehlmann, licensed under [BSD](https://github.com/ap--/tiffslide/blob/main/LICENSE)

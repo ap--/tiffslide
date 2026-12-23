@@ -1,5 +1,6 @@
 import importlib
 import os
+import re
 import subprocess
 import sys
 import warnings
@@ -240,6 +241,9 @@ def test_non_tiff_fallback(jpg_file):
 
     ts = open_slide(jpg_file)
     assert ts.properties
+    assert re.search(
+        r'"codec":"jpeg\d*_decode"', ts.properties["tiff.ImageDescription"]
+    )
     assert ts.get_thumbnail((10, 10))
     assert ts.associated_images == {}
     assert ts.read_region((0, 0), 0, (10, 10))

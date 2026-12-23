@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import enum
 import hashlib
+import http.client
 import os
 import pathlib
 import shutil
@@ -18,8 +19,13 @@ import pytest
 import tifffile
 from imagecodecs import imwrite
 
-# openslide aperio test images
-IMAGES_BASE_URL = "http://openslide.cs.cmu.edu/download/openslide-testdata/Aperio/"
+# openslide aperio test images (CC0-1.0), tried in order
+IMAGES_BASE_URLS = (
+    "https://openslide.cs.cmu.edu/download/openslide-testdata/Aperio/",
+    # mirrors in case openslide.cs.cmu.edu is unreachable
+    "https://huggingface.co/datasets/TIACentre/TIAToolBox_Remote_Samples/resolve/main/sample_wsis/",
+    "https://tiatoolbox.dcs.warwick.ac.uk/sample_wsis/",
+)
 
 try:
     APERIO_JP2000_RGB = tifffile.COMPRESSION.APERIO_JP2000_RGB
@@ -34,6 +40,30 @@ def md5(fn):
         for chunk in iter(lambda: f.read(4096), b""):
             m.update(chunk)
     return m.hexdigest()
+
+
+def _download_test_image(filename, md5_hex, target):
+    """download a test image from the first reachable mirror"""
+    tmp = target.with_name(target.name + ".part")
+    errors = []
+    for base_url in IMAGES_BASE_URLS:
+        url = base_url + filename
+        try:
+            with (
+                urllib.request.urlopen(url, timeout=20) as response,  # nosec B310
+                open(tmp, "wb") as out_file,
+            ):
+                shutil.copyfileobj(response, out_file)
+        except (OSError, http.client.HTTPException) as err:
+            errors.append(f"{url}: {err!r}")
+            continue
+        if md5(tmp) != md5_hex:
+            errors.append(f"{url}: incorrect md5")
+            continue
+        tmp.replace(target)
+        return
+    tmp.unlink(missing_ok=True)
+    pytest.fail("could not download test image:\n" + "\n".join(errors))
 
 
 class TestImageType(enum.Enum):
@@ -258,16 +288,10 @@ def wsi_file(request, tmp_path_factory):
         img_fn = data_dir / small_image
 
         if not img_fn.is_file():
-            # download svs from openslide test images
-            url = IMAGES_BASE_URL + small_image
-            with (
-                urllib.request.urlopen(url) as response,
-                open(img_fn, "wb") as out_file,  # nosec B310
-            ):
-                shutil.copyfileobj(response, out_file)
+            _download_test_image(small_image, small_image_md5, img_fn)
 
         if md5(img_fn) != small_image_md5:  # pragma: no cover
-            shutil.rmtree(img_fn)
+            img_fn.unlink()
             pytest.fail("incorrect md5")
 
     elif request.param == TestImageType.GENERATE_PYRAMIDAL_IMG:

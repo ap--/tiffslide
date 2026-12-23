@@ -10,6 +10,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `ci`: publish to PyPI via trusted publishing only when a GitHub release is
   published (no longer on tag pushes), and stop uploading to TestPyPI
 
+## [4.0.1] - 2026-12-22
+### Fixed
+- `tiffslide`: support `imagecodecs>=2026.11.11` in the non-tiff fallback,
+  which replaced `imread(..., return_codec=True)` with `imread(..., info=True)`
+- `tests`: download the openslide test slide from mirrors if
+  `openslide.cs.cmu.edu` is unreachable
+
+### Changed
+- `tiffslide`: development moved to [ap--/tiffslide](https://github.com/ap--/tiffslide),
+  since `Bayer-Group/tiffslide` was seemingly taken private or removed
+- `ci`: publish to PyPI via trusted publishing
+- `ci`: update GitHub Actions to their latest major versions
+
 ## [4.0.0] - 2026-07-03
 ### Fixed
 - `tiffslide`: support `tifffile>=2026.5.2` which emits zarr v3 metadata
@@ -241,39 +254,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - initial release of tiffslide and
 
-[Unreleased]: https://github.com/bayer-science-for-a-better-life/tiffslide/compare/v3.0.0...HEAD
-[3.0.0]: https://github.com/bayer-science-for-a-better-life/tiffslide/compare/v2.5.1...v3.0.0
-[2.5.1]: https://github.com/bayer-science-for-a-better-life/tiffslide/compare/v2.5.0...v2.5.1
-[2.5.0]: https://github.com/bayer-science-for-a-better-life/tiffslide/compare/v2.4.0...v2.5.0
-[2.4.0]: https://github.com/bayer-science-for-a-better-life/tiffslide/compare/v2.3.1...v2.4.0
-[2.3.1]: https://github.com/bayer-science-for-a-better-life/tiffslide/compare/v2.3.0...v2.3.1
-[2.3.0]: https://github.com/bayer-science-for-a-better-life/tiffslide/compare/v2.2.0...v2.3.0
-[2.2.0]: https://github.com/bayer-science-for-a-better-life/tiffslide/compare/v2.1.2...v2.2.0
-[2.1.2]: https://github.com/bayer-science-for-a-better-life/tiffslide/compare/v2.1.1...v2.1.2
-[2.1.1]: https://github.com/bayer-science-for-a-better-life/tiffslide/compare/v2.1.0...v2.1.1
-[2.1.0]: https://github.com/bayer-science-for-a-better-life/tiffslide/compare/v2.0.1...v2.1.0
-[2.0.1]: https://github.com/bayer-science-for-a-better-life/tiffslide/compare/v2.0.0...v2.0.1
-[2.0.0]: https://github.com/bayer-science-for-a-better-life/tiffslide/compare/v1.10.1...v2.0.0
-[1.10.1]: https://github.com/bayer-science-for-a-better-life/tiffslide/compare/v1.10.0...v1.10.1
-[1.10.0]: https://github.com/bayer-science-for-a-better-life/tiffslide/compare/v1.9.0...v1.10.0
-[1.9.0]: https://github.com/bayer-science-for-a-better-life/tiffslide/compare/v1.8.1...v1.9.0
-[1.8.1]: https://github.com/bayer-science-for-a-better-life/tiffslide/compare/v1.8.0...v1.8.1
-[1.8.0]: https://github.com/bayer-science-for-a-better-life/tiffslide/compare/v1.7.0...v1.8.0
-[1.7.0]: https://github.com/bayer-science-for-a-better-life/tiffslide/compare/v1.6.0...v1.7.0
-[1.6.0]: https://github.com/bayer-science-for-a-better-life/tiffslide/compare/v1.5.0...v1.6.0
-[1.5.0]: https://github.com/bayer-science-for-a-better-life/tiffslide/compare/v1.4.0...v1.5.0
-[1.4.0]: https://github.com/bayer-science-for-a-better-life/tiffslide/compare/v1.3.0...v1.4.0
-[1.3.0]: https://github.com/bayer-science-for-a-better-life/tiffslide/compare/v1.2.1...v1.3.0
-[1.2.1]: https://github.com/bayer-science-for-a-better-life/tiffslide/compare/v1.2.0...v1.2.1
-[1.2.0]: https://github.com/bayer-science-for-a-better-life/tiffslide/compare/v1.1.1...v1.2.0
-[1.1.1]: https://github.com/bayer-science-for-a-better-life/tiffslide/compare/v1.1.0...v1.1.1
-[1.1.0]: https://github.com/bayer-science-for-a-better-life/tiffslide/compare/v1.0.1...v1.1.0
-[1.0.1]: https://github.com/bayer-science-for-a-better-life/tiffslide/compare/v1.0.0...v1.0.1
-[1.0.0]: https://github.com/bayer-science-for-a-better-life/tiffslide/compare/v0.3.0...v1.0.0
-[0.3.0]: https://github.com/bayer-science-for-a-better-life/tiffslide/compare/v0.2.2...v0.3.0
-[0.2.2]: https://github.com/bayer-science-for-a-better-life/tiffslide/compare/v0.2.1...v0.2.2
-[0.2.1]: https://github.com/bayer-science-for-a-better-life/tiffslide/compare/v0.2.0...v0.2.1
-[0.2.0]: https://github.com/bayer-science-for-a-better-life/tiffslide/compare/v0.1.1...v0.2.0
-[0.1.1]: https://github.com/bayer-science-for-a-better-life/tiffslide/compare/v0.1.0...v0.1.1
-[0.1.0]: https://github.com/bayer-science-for-a-better-life/tiffslide/compare/v0.0.1...v0.1.0
-[0.0.1]: https://github.com/bayer-science-for-a-better-life/tiffslide/tree/v0.0.1
+[Unreleased]: https://github.com/ap--/tiffslide/compare/v4.0.1...HEAD
+[4.0.1]: https://github.com/ap--/tiffslide/compare/v4.0.0...v4.0.1
+[4.0.0]: https://github.com/ap--/tiffslide/compare/v3.0.1...v4.0.0
+[3.0.1]: https://github.com/ap--/tiffslide/compare/v3.0.0...v3.0.1
+[3.0.0]: https://github.com/ap--/tiffslide/compare/v2.5.1...v3.0.0
+[2.5.1]: https://github.com/ap--/tiffslide/compare/v2.5.0...v2.5.1
+[2.5.0]: https://github.com/ap--/tiffslide/compare/v2.4.0...v2.5.0
+[2.4.0]: https://github.com/ap--/tiffslide/compare/v2.3.1...v2.4.0
+[2.3.1]: https://github.com/ap--/tiffslide/compare/v2.3.0...v2.3.1
+[2.3.0]: https://github.com/ap--/tiffslide/compare/v2.2.0...v2.3.0
+[2.2.0]: https://github.com/ap--/tiffslide/compare/v2.1.2...v2.2.0
+[2.1.2]: https://github.com/ap--/tiffslide/compare/v2.1.1...v2.1.2
+[2.1.1]: https://github.com/ap--/tiffslide/compare/v2.1.0...v2.1.1
+[2.1.0]: https://github.com/ap--/tiffslide/compare/v2.0.1...v2.1.0
+[2.0.1]: https://github.com/ap--/tiffslide/compare/v2.0.0...v2.0.1
+[2.0.0]: https://github.com/ap--/tiffslide/compare/v1.10.1...v2.0.0
+[1.10.1]: https://github.com/ap--/tiffslide/compare/v1.10.0...v1.10.1
+[1.10.0]: https://github.com/ap--/tiffslide/compare/v1.9.0...v1.10.0
+[1.9.0]: https://github.com/ap--/tiffslide/compare/v1.8.1...v1.9.0
+[1.8.1]: https://github.com/ap--/tiffslide/compare/v1.8.0...v1.8.1
+[1.8.0]: https://github.com/ap--/tiffslide/compare/v1.7.0...v1.8.0
+[1.7.0]: https://github.com/ap--/tiffslide/compare/v1.6.0...v1.7.0
+[1.6.0]: https://github.com/ap--/tiffslide/compare/v1.5.0...v1.6.0
+[1.5.0]: https://github.com/ap--/tiffslide/compare/v1.4.0...v1.5.0
+[1.4.0]: https://github.com/ap--/tiffslide/compare/v1.3.0...v1.4.0
+[1.3.0]: https://github.com/ap--/tiffslide/compare/v1.2.1...v1.3.0
+[1.2.1]: https://github.com/ap--/tiffslide/compare/v1.2.0...v1.2.1
+[1.2.0]: https://github.com/ap--/tiffslide/compare/v1.1.1...v1.2.0
+[1.1.1]: https://github.com/ap--/tiffslide/compare/v1.1.0...v1.1.1
+[1.1.0]: https://github.com/ap--/tiffslide/compare/v1.0.1...v1.1.0
+[1.0.1]: https://github.com/ap--/tiffslide/compare/v1.0.0...v1.0.1
+[1.0.0]: https://github.com/ap--/tiffslide/compare/v0.3.0...v1.0.0
+[0.3.0]: https://github.com/ap--/tiffslide/compare/v0.2.2...v0.3.0
+[0.2.2]: https://github.com/ap--/tiffslide/compare/v0.2.1...v0.2.2
+[0.2.1]: https://github.com/ap--/tiffslide/compare/v0.2.0...v0.2.1
+[0.2.0]: https://github.com/ap--/tiffslide/compare/v0.1.1...v0.2.0
+[0.1.1]: https://github.com/ap--/tiffslide/compare/v0.1.0...v0.1.1
+[0.1.0]: https://github.com/ap--/tiffslide/compare/v0.0.1...v0.1.0
+[0.0.1]: https://github.com/ap--/tiffslide/tree/v0.0.1

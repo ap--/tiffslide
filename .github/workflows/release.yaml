@@ -15,7 +15,7 @@ cache-mode: read
 jobs:
   # BUILD, TEST AND TYPECHECK THE RELEASE
   ci:
-    uses: $/.github/workflows/run_pytests.yaml
+    uses: ./.github/workflows/run_pytests.yaml
 
   # PUBLISH THE BUILT PACKAGE TO PYPI VIA TRUSTED PUBLISHING
   publish:
