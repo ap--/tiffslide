@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased] - ...
+### Changed
+- `ci`: publish to PyPI via trusted publishing only when a GitHub release is
+  published (no longer on tag pushes), and stop uploading to TestPyPI
 
 ## [4.0.1] - 2026-12-22
 ### Fixed
