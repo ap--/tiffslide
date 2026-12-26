@@ -52,6 +52,7 @@ from tiffslide._types import SeriesCompositionInfo
 from tiffslide._types import Slice3D
 from tiffslide._types import TiffFileIO
 from tiffslide._virtual import VirtualFile
+from tiffslide._vms import VmsFile
 from tiffslide._zarr import get_zarr_depth_and_dtype
 from tiffslide._zarr import get_zarr_selection
 from tiffslide._zarr import get_zarr_store
@@ -711,7 +712,7 @@ TF = TypeVar("TF", TiffFile, NotTiffFile)
 
 def _open_virtual_file(fs: AbstractFileSystem, path: str) -> VirtualFile | None:
     """open slides that don't consist of a single tiff file"""
-    for file_cls in (MiraxFile,):
+    for file_cls in (MiraxFile, VmsFile):
         if file_cls.detect(fs, path):
             return file_cls(fs, path)
     return None
