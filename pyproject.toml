@@ -56,8 +56,12 @@ Changelog = "https://github.com/ap--/tiffslide/blob/main/CHANGELOG.md"
 dicom = [
   "pydicom>=3.0.2",
 ]
+xarray = [
+  "xarray>=2024.10.0",
+]
 dev = [
   "pydicom>=3.0.2",
+  "xarray>=2024.10.0",
   "pre-commit",
   "black",
   "pytest>=6",

@@ -24,6 +24,10 @@ dependencies:
   - tifffile>=2026.5.2
   - zarr>=3.2,<4.0
 
+  # optional dependencies
+  - pydicom>=3.0.2      # [ TIFFSLIDE_DEVEL ]
+  - xarray>=2024.10.0   # [ TIFFSLIDE_DEVEL ]
+
   # development dependencies
   - pre-commit        # [ TIFFSLIDE_DEVEL ]
   - black             # [ TIFFSLIDE_DEVEL ]
