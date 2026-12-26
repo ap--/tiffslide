@@ -29,8 +29,8 @@ Development [happens on github](https://github.com/ap--/tiffslide) :octocat:
 
 ## Notes
 
-TiffSlide aims to be compatible with all formats that openslide supports and more,
-but not all are implemented yet. Aperio SVS is currently the most tested format.
+TiffSlide aims to be compatible with all formats that openslide supports and more.
+Aperio SVS is currently the most tested format.
 Contributions to expand to a larger variety of file formats that tifffile supports are very welcome :heart:
 <br>
 If there are any questions open an issue, and we'll do our best to help!
@@ -38,19 +38,21 @@ If there are any questions open an issue, and we'll do our best to help!
 
 ## Compatibility
 
-Here's a list with currently supported formats.
+Here's a list with currently supported formats. See [docs/source/formats.md](docs/source/formats.md)
+for the details.
 
-| File Format    |   can be opened    |    full support    | references                                                                    |
-|----------------|:------------------:|:------------------:|-------------------------------------------------------------------------------|
-| Aperio SVS     | :white_check_mark: | :white_check_mark: |                                                                               |
-| Generic TIFF   | :white_check_mark: | :white_check_mark: |                                                                               |
-| Hamamatsu NDPI | :white_check_mark: |     :warning:      | [#35](https://github.com/bayer-science-for-a-better-life/tiffslide/issues/35) |
-| Leica SCN      | :white_check_mark: | :white_check_mark: |                                                                               |
-| Ventana        |     :warning:      |     :warning:      | [#37](https://github.com/bayer-science-for-a-better-life/tiffslide/issues/37) |
-| Hamamatsu VMS  |  :no_entry_sign:   |  :no_entry_sign:   |                                                                               |
-| DICOM          |  :no_entry_sign:   |  :no_entry_sign:   | [#32](https://github.com/bayer-science-for-a-better-life/tiffslide/issues/32) |
-| Mirax          |  :no_entry_sign:   |  :no_entry_sign:   | [#33](https://github.com/bayer-science-for-a-better-life/tiffslide/issues/33) |
-| Zeiss ZVI      |  :no_entry_sign:   |  :no_entry_sign:   |                                                                               |
+| File Format    | supported          | notes                                             |
+|----------------|:------------------:|---------------------------------------------------|
+| Aperio SVS     | :white_check_mark: |                                                   |
+| Generic TIFF   | :white_check_mark: |                                                   |
+| DICOM          | :white_check_mark: | `pip install tiffslide[dicom]`, no fluorescence   |
+| Hamamatsu NDPI | :white_check_mark: |                                                   |
+| Hamamatsu VMS  | :white_check_mark: | tested with generated files                       |
+| Leica SCN      | :white_check_mark: |                                                   |
+| Mirax          | :white_check_mark: |                                                   |
+| Philips TIFF   | :white_check_mark: |                                                   |
+| Ventana BIF    | :white_check_mark: |                                                   |
+| Zeiss CZI, ZVI |  :no_entry_sign:   |                                                   |
 
 
 ## Documentation
@@ -70,7 +72,9 @@ conda install -c conda-forge tiffslide
 
 tiffslide's behavior aims to be identical to openslide-python where it makes sense.
 If you rely heavily on the internals of openslide, this is not the package you are looking for.
-In case we add more features, we will add documentation here.
+The complete documentation is in [docs/source](docs/source/index.md), and includes
+[usage](docs/source/usage.md) and [recipes](docs/source/recipes.md) for color profiles, custom metadata
+and AWS Lambda. To build it, run `pip install -e .[docs] && sphinx-build docs/source docs/build`.
 
 #### as a drop-in replacement
 
@@ -158,8 +162,8 @@ open an issue or make a pull request.
 The plots below were generated on a Thinkpad E495 and the files were stored on the
 internal ssd.
 Note, that in general, on my test my machine, `tiffslide` outperforms `openslide`
-when reading data as numpy arrays. _Ventana_ tile reading is not _"correct"_
-since as of now (`1.5.0`) tiffslide lacks compositing for the overlapping tiles.
+when reading data as numpy arrays. The plots were generated with `1.5.0`, which didn't
+stitch the overlapping tiles of _Ventana_ slides yet.
 
 See the [docs/README.md](docs/README.md) to run the benchmarks on your own machine.
 

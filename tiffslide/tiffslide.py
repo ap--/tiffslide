@@ -259,6 +259,7 @@ class TiffSlide:
         self.close()
 
     def close(self) -> None:
+        """close the slide"""
         try:
             grp = self._zarr_local.zarr_group
         except AttributeError:
