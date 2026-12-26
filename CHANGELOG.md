@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - `tiffslide`: support `zarr>=3.5`, which reads parts of uncompressed chunks and
   caused `NotImplementedError: byte_range=... not supported` when reading regions
+- `tiffslide`: slides opened before a fork no longer return wrong pixels or raise
+  decoder errors in the forked processes, for example in pytorch dataloaders with
+  `num_workers>1`
+
+### Added
+- `tiffslide`: `TiffSlide` instances can be pickled
 
 ### Changed
 - `ci`: publish to PyPI via trusted publishing only when a GitHub release is

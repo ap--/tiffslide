@@ -10,7 +10,6 @@ from __future__ import annotations
 import json
 import os
 import sys
-import threading
 from collections import ChainMap
 from io import StringIO
 from typing import TYPE_CHECKING
@@ -22,6 +21,7 @@ from fsspec.asyn import get_loop
 from fsspec.asyn import sync as _fsspec_sync
 from imagecodecs.zarr import register_codecs
 
+from tiffslide._source import SlideSource
 from tiffslide.tiffslide import TiffSlide
 
 if TYPE_CHECKING:
@@ -112,6 +112,20 @@ def to_kerchunk(
     return combined
 
 
+def _open_kerchunk(
+    kc: KerchunkSpec, *, storage_options: dict[str, Any]
+) -> ReferenceFileSystem:
+    """return the filesystem for a kerchunk specification"""
+    # register codecs in every process that decodes chunks
+    register_codecs(verbose=False)
+    return fsspec.filesystem(
+        "reference",
+        fo=kc,
+        asynchronous=True,
+        **storage_options,
+    )
+
+
 def from_kerchunk(
     kc: KerchunkSpec,
     *,
@@ -132,12 +146,8 @@ def from_kerchunk(
     if storage_options is None:
         storage_options = {}
 
-    fs: ReferenceFileSystem = fsspec.filesystem(
-        "reference",
-        fo=kc,
-        asynchronous=True,
-        **storage_options,
-    )
+    source = SlideSource(_open_kerchunk, dict(kc), storage_options=storage_options)
+    fs: ReferenceFileSystem = source.open()
     group_meta = json.loads(_fsspec_sync(get_loop(), fs._cat_file, "zarr.json"))
     zattrs = group_meta.get("attributes", {})
 
@@ -148,15 +158,10 @@ def from_kerchunk(
         raise NotImplementedError("TiffSlide spec version unsupported")
     properties = zattrs["tiffslide.properties"]
 
-    # register codecs now...
-    register_codecs(verbose=False)
-
     # prepare the TiffSlide instance
     inst = object.__new__(TiffSlide)
     inst.__dict__["properties"] = properties
-    inst._tifffile = fs  # fixme: ...
-    inst._zarr_local = threading.local()
-    inst._zarr_lock = threading.Lock()
+    inst._init_from_source(source, open_file=fs)
     return inst
 
 
