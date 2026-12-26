@@ -112,11 +112,13 @@ class TiffSlide:
 
     _tifffile_cls: type[Any] = TiffFile
     _closed = False
+    _series: int | None = None
 
     def __init__(
         self,
         filename: PathOrFileOrBufferLike,
         *,
+        series: int | None = None,
         tifffile_options: dict[str, Any] | None = None,
         storage_options: dict[str, Any] | None = None,
     ) -> None:
@@ -126,6 +128,12 @@ class TiffSlide:
         ----------
         filename:
             a local filename or a fsspec urlpath or a file object
+        series:
+            index of the image series to use as the slide. By default, the main
+            image is selected like in openslide. The available series are listed
+            in `TiffSlide(...).ts_tifffile.series`. The properties of a manually
+            selected series only contain its own metadata, and series of Leica SCN
+            files are not composited.
         tifffile_options:
             a dictionary with keyword arguments passed to the TiffFile constructor
         storage_options:
@@ -140,6 +148,15 @@ class TiffSlide:
         )
         # can raise TiffFileError
         self._init_from_source(source, open_file=source.open())
+
+        if series is not None:
+            series_count = len(self._tifffile.series)
+            if not 0 <= series < series_count:
+                self.close()
+                raise IndexError(
+                    f"series={series!r} is out of range, the file has {series_count} series"
+                )
+            self._series = series
 
     def _init_from_source(self, source: SlideSource, *, open_file: Any) -> None:
         self._source = source
@@ -178,7 +195,7 @@ class TiffSlide:
     def __getstate__(self) -> dict[str, Any]:
         if self._closed:
             raise ValueError("can't pickle a closed slide")
-        state: dict[str, Any] = {"_source": self._source}
+        state: dict[str, Any] = {"_source": self._source, "_series": self._series}
         for name in ("properties", "_profile"):
             if name in self.__dict__:
                 # prevents parsing the metadata again
@@ -302,13 +319,15 @@ class TiffSlide:
     @cached_property
     def properties(self) -> dict[str, Any]:
         """image properties / metadata as a dict"""
-        return _PropertyParser(self._tifffile).parse()
+        return _PropertyParser(self._tifffile, series=self._series).parse()
 
     @cached_property
     def associated_images(self) -> _LazyAssociatedImagesDict:
         """return associated images as a mapping of names to PIL images"""
         idx = self.properties["tiffslide.series-index"]
         series = self.ts_tifffile.series[idx + 1 :]
+        if self._series is not None:
+            series = self.ts_tifffile.series[:idx] + series
         return _LazyAssociatedImagesDict(series)
 
     @cached_property
@@ -578,7 +597,7 @@ class TiffSlide:
     @cached_property
     def _profile(self) -> bytes | None:
         """return the color profile of the image if present"""
-        parser = _IccParser(self._tifffile)
+        parser = _IccParser(self._tifffile, series=self._series)
         return parser.parse()
 
 
@@ -736,8 +755,9 @@ class _PropertyParser:
         # add more when needed
     )
 
-    def __init__(self, tf: TiffFile) -> None:
+    def __init__(self, tf: TiffFile, *, series: int | None = None) -> None:
         self._tf = tf
+        self._series = series
 
     @staticmethod
     def new_metadata() -> dict[str, Any]:
@@ -833,7 +853,9 @@ class _PropertyParser:
             md["tiff.ResolutionUnit"] = "unknown"
         return md
 
-    def quickhash(self, series: TiffPageSeries) -> str | None:
+    def quickhash(
+        self, series: TiffPageSeries, property_page: TiffPage | None = None
+    ) -> str | None:
         """return the quickhash-1 of the smallest level that's stored in the file"""
         level_page: Any = series.levels[-1][0]
         if not isinstance(level_page, TiffPage):
@@ -842,7 +864,9 @@ class _PropertyParser:
         if len(level_page.treeindex) > 1:
             # openslide ignores levels stored in SubIFDs
             level_page = series[0]
-        return quickhash1_tiff(level_page, self._tf.pages[0])  # type: ignore[arg-type]
+        if property_page is None:
+            property_page = self._tf.pages[0]  # type: ignore[assignment]
+        return quickhash1_tiff(level_page, property_page)  # type: ignore[arg-type]
 
     @classmethod
     def recover_mpp(cls, md: dict[str, Any]) -> dict[str, Any]:
@@ -864,8 +888,30 @@ class _PropertyParser:
 
     def parse(self) -> dict[str, Any]:
         fmt = self.detect_format(self._tf)
+        # leica files consist of multiple main images
+        is_default_series = self._series == 0 and fmt != "leica"
+        if self._series is not None and not is_default_series:
+            return self.parse_series(self._series, vendor=fmt)
         fmt = fmt.replace("-", "_")  # generic-tiff
         return getattr(self, f"parse_{fmt}")()  # type: ignore
+
+    def parse_series(self, idx: int, *, vendor: str) -> dict[str, Any]:
+        """parse properties of a specific series, ignoring metadata of the main image"""
+        series = self._tf.series[idx]
+        page: TiffPage = series[0]  # type: ignore[assignment]
+
+        md = self.new_metadata()
+        if vendor != "generic-tiff":
+            md[PROPERTY_NAME_VENDOR] = vendor
+        desc = _check_page_description_encoding(page)
+        md["tiff.ImageDescription"] = desc
+        md[PROPERTY_NAME_COMMENT] = desc or None
+        md["tiffslide.series-index"] = idx
+        md.update(self.parse_tiff_tags(series))
+        md.update(self.recover_mpp(md))
+        md.update(self.collect_level_info(series))
+        md[PROPERTY_NAME_QUICKHASH1] = self.quickhash(series, page)
+        return md
 
     def parse_aperio(self) -> dict[str, Any]:
         """parse Aperio SVS properties"""
@@ -1162,12 +1208,17 @@ def _parse_metadata_leica(image_description: str) -> dict[str, Any]:
 class _IccParser:
     """parse ICC profile from tiff tags"""
 
-    def __init__(self, tf: TiffFile) -> None:
+    def __init__(self, tf: TiffFile, *, series: int | None = None) -> None:
         self._tf = tf
+        self._series = series
 
     def parse(self) -> bytes | None:
         """return the ICC profile if present"""
-        page = self._tf.pages[0]
+        page: Any
+        if self._series is None:
+            page = self._tf.pages[0]
+        else:
+            page = self._tf.series[self._series][0]
         if isinstance(page, TiffPage) and "InterColorProfile" in page.tags:
             icc_profile = page.tags["InterColorProfile"].value
             if isinstance(icc_profile, bytes):

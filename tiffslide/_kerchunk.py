@@ -86,7 +86,8 @@ def to_kerchunk(
                     **kw,  # type: ignore[arg-type]
                 )
             except ValueError as err:
-                if "incomplete chunks" in str(err):
+                is_main_image = idx == slide.properties["tiffslide.series-index"]
+                if "incomplete chunks" in str(err) and not is_main_image:
                     continue
                 raise
             kc = json.loads(f.getvalue())

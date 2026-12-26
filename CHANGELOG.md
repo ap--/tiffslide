@@ -24,6 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `tiffslide.comment` for generic tiff and Hamamatsu files
 - `tiffslide`: provide the `tiffslide.quickhash-1` property with the same value
   as openslide
+- `tiffslide`: add `TiffSlide(..., series=...)` to select a different image of the
+  file
 
 ### Changed
 - `tiffslide`: the `tiff.ResolutionUnit` property is lowercase like in openslide,

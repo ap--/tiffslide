@@ -70,3 +70,16 @@ def test_kerchunked_repr(slide, wsi_file):
 
     ts = from_kerchunk(kc)
     assert repr(ts)
+
+
+def test_to_kerchunk_unsupported_series(wsi_file):
+    with TiffSlide(wsi_file) as slide:
+        names = [s.name for s in slide.ts_tifffile.series]
+        if "Label" not in names:
+            pytest.skip("only one series")
+        to_kerchunk(slide, urlpath=wsi_file)
+
+    # the strips of the label can't be mapped to chunks of the same size
+    with TiffSlide(wsi_file, series=names.index("Label")) as slide:
+        with pytest.raises(ValueError, match="incomplete chunks"):
+            to_kerchunk(slide, urlpath=wsi_file)

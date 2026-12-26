@@ -1,5 +1,6 @@
 import importlib
 import os
+import pickle
 import re
 import subprocess
 import sys
@@ -15,6 +16,7 @@ import tifffile
 import tiffslide
 from tiffslide import TiffFileError
 from tiffslide import TiffSlide
+from tiffslide.tests.conftest import SCN_REGIONS
 
 
 @pytest.fixture
@@ -130,6 +132,46 @@ def test_tiff_tag_properties(tmp_path):
     assert props["tiffslide.comment"] == "some description"
     assert props["tiffslide.mpp-x"] == 0.5
     assert props["tiffslide.mpp-y"] == 0.25
+
+
+def test_select_series(wsi_file, slide):
+    if "label" not in slide.associated_images:
+        pytest.skip("only one series")
+    label = slide.associated_images["label"]
+    names = [s.name.lower() for s in slide.ts_tifffile.series]
+
+    label_slide = TiffSlide(wsi_file, series=names.index("label"))
+    assert label_slide.dimensions == label.size
+    np.testing.assert_array_equal(
+        label_slide.read_region((0, 0), 0, label.size), np.asarray(label)
+    )
+    assert label_slide.properties["tiffslide.vendor"] == "aperio"
+    assert "aperio.MPP" not in label_slide.properties
+    assert set(label_slide.associated_images) == set(names) - {"label"}
+
+    new = pickle.loads(pickle.dumps(label_slide))
+    assert new.dimensions == label.size
+
+
+def test_select_default_series(wsi_file, slide):
+    assert TiffSlide(wsi_file, series=0).properties == slide.properties
+
+
+def test_select_leica_series(scn_file):
+    composited = TiffSlide(scn_file)
+    for series, (x, y, width, height) in enumerate(SCN_REGIONS, start=1):
+        slide = TiffSlide(scn_file, series=series)
+        assert slide.dimensions == (width, height)
+        np.testing.assert_array_equal(
+            slide.read_region((0, 0), 0, (width, height)),
+            composited.read_region((x, y), 0, (width, height)),
+        )
+
+
+@pytest.mark.parametrize("series", [-1, 100])
+def test_select_series_out_of_range(wsi_file, series):
+    with pytest.raises(IndexError, match="out of range"):
+        TiffSlide(wsi_file, series=series)
 
 
 def test_image_get_best_level_for_downsample(slide):
