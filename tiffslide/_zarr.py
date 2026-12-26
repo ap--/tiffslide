@@ -594,7 +594,7 @@ def verify_located_arrays(
 def get_zarr_depth_and_dtype(grp: zarr.Group, axes: str) -> tuple[int, DTypeLike]:
     """return the image depth from the zarr group"""
     if "tiffslide.series-composition" in grp.attrs:
-        srs = next(iter(grp.attrs["series-composition"]["located_series"]))  # type: ignore[index,call-overload,arg-type]
+        srs = next(iter(grp.attrs["tiffslide.series-composition"]["located_series"]))  # type: ignore[index,call-overload,arg-type]
         key = f"{srs}/0"
     else:
         key = "0"  # -> level

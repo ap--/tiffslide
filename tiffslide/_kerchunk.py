@@ -10,6 +10,8 @@ from __future__ import annotations
 import json
 import os
 import sys
+from base64 import b64decode
+from base64 import b64encode
 from collections import ChainMap
 from io import StringIO
 from typing import TYPE_CHECKING
@@ -104,6 +106,8 @@ def to_kerchunk(
             attributes = group_meta.setdefault("attributes", {})
             attributes["tiffslide.spec_version"] = TIFFSLIDE_SPEC_VERSION
             attributes["tiffslide.properties"] = slide.properties
+            if slide._profile is not None:
+                attributes["tiffslide.icc-profile"] = b64encode(slide._profile).decode()
             combined_refs["zarr.json"] = json.dumps(group_meta)
 
         # insert refs
@@ -157,10 +161,12 @@ def from_kerchunk(
     if zattrs["tiffslide.spec_version"] != 1:
         raise NotImplementedError("TiffSlide spec version unsupported")
     properties = zattrs["tiffslide.properties"]
+    profile = zattrs.get("tiffslide.icc-profile")
 
     # prepare the TiffSlide instance
     inst = object.__new__(TiffSlide)
     inst.__dict__["properties"] = properties
+    inst.__dict__["_profile"] = None if profile is None else b64decode(profile)
     inst._init_from_source(source, open_file=fs)
     return inst
 
