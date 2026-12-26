@@ -20,8 +20,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - `tiffslide`: `TiffSlide` instances can be pickled
+- `tiffslide`: add the same `tiff.*` properties as openslide, and set
+  `tiffslide.comment` for generic tiff and Hamamatsu files
 
 ### Changed
+- `tiffslide`: the `tiff.ResolutionUnit` property is lowercase like in openslide,
+  for example `centimeter` instead of `CENTIMETER`
 - `tiffslide`: require `imagecodecs>=2026.11.11`, `fsspec>=2024.12.0`,
   `numpy>=2.1` and `pillow>=10.1.0`. Older `imagecodecs` and `fsspec` versions
   could be installed but broke reading kerchunk-backed slides

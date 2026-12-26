@@ -797,40 +797,58 @@ class _PropertyParser:
         return md
 
     @classmethod
-    def recover_mpp(cls, series: TiffPageSeries) -> dict[str, Any]:
-        """recover mpp from tiff tags"""
-        page0: TiffPage = series[0]  # type: ignore[assignment]
+    def parse_tiff_tags(cls, series: TiffPageSeries) -> dict[str, Any]:
+        """return the tiff tags that openslide exposes as properties"""
+        tags = series[0].tags  # type: ignore[union-attr]
         md: dict[str, Any] = {}
+        if not tags:
+            # not a tiff file
+            return md
 
+        for name in (
+            "Make",
+            "Model",
+            "Software",
+            "DateTime",
+            "Artist",
+            "HostComputer",
+            "Copyright",
+            "DocumentName",
+        ):
+            value = tags.valueof(name)
+            if isinstance(value, str) and value:
+                md[f"tiff.{name}"] = value
+
+        for name in ("XResolution", "YResolution", "XPosition", "YPosition"):
+            try:
+                md[f"tiff.{name}"] = float(Fraction(*tags[name].value))
+            except (KeyError, TypeError, ArithmeticError):
+                pass
+
+        unit = tags.valueof("ResolutionUnit", default=tifffile.RESUNIT.INCH)
         try:
-            resolution_unit = page0.tags["ResolutionUnit"].value
-            x_resolution = Fraction(*page0.tags["XResolution"].value)
-            y_resolution = Fraction(*page0.tags["YResolution"].value)
-        except KeyError:
-            pass
-        else:
-            md["tiff.ResolutionUnit"] = resolution_unit.name
-            md["tiff.XResolution"] = float(x_resolution)
-            md["tiff.YResolution"] = float(y_resolution)
-
-            RESUNIT = tifffile.RESUNIT
-            scale = {
-                RESUNIT.INCH: 25400.0,
-                RESUNIT.CENTIMETER: 10000.0,
-                RESUNIT.MILLIMETER: 1000.0,
-                RESUNIT.MICROMETER: 1.0,
-                RESUNIT.NONE: None,
-            }.get(resolution_unit, None)
-            if scale is not None:
-                try:
-                    mpp_x = scale / x_resolution
-                    mpp_y = scale / y_resolution
-                except ArithmeticError:
-                    pass
-                else:
-                    md[PROPERTY_NAME_MPP_X] = mpp_x
-                    md[PROPERTY_NAME_MPP_Y] = mpp_y
+            md["tiff.ResolutionUnit"] = tifffile.RESUNIT(unit).name.lower()
+        except ValueError:
+            md["tiff.ResolutionUnit"] = "unknown"
         return md
+
+    @classmethod
+    def recover_mpp(cls, md: dict[str, Any]) -> dict[str, Any]:
+        """recover mpp from tiff tag properties"""
+        scale = {
+            "inch": 25400.0,
+            "centimeter": 10000.0,
+            "millimeter": 1000.0,
+            "micrometer": 1.0,
+        }.get(md.get("tiff.ResolutionUnit", ""))
+        x_resolution = md.get("tiff.XResolution")
+        y_resolution = md.get("tiff.YResolution")
+        if not (scale and x_resolution and y_resolution):
+            return {}
+        return {
+            PROPERTY_NAME_MPP_X: scale / x_resolution,
+            PROPERTY_NAME_MPP_Y: scale / y_resolution,
+        }
 
     def parse(self) -> dict[str, Any]:
         fmt = self.detect_format(self._tf)
@@ -851,9 +869,11 @@ class _PropertyParser:
         series0 = self._tf.series[0]
         md["tiffslide.series-index"] = 0  # svs standard
 
+        md.update(self.parse_tiff_tags(series0))
+
         # in case mpp wasn't available recover from tags
         if not _has_mpp(md):
-            md.update(self.recover_mpp(series0))
+            md.update(self.recover_mpp(md))
 
         # collect level info
         md.update(self.collect_level_info(series0))
@@ -871,8 +891,10 @@ class _PropertyParser:
         # get all leica info
         md.update(_parse_metadata_leica(desc or ""))
 
-        # fill tile-width / tile-height
         idx = md["tiffslide.series-index"]
+        md.update(self.parse_tiff_tags(self._tf.series[idx]))
+
+        # fill tile-width / tile-height
         for lvl, page in enumerate(self._tf.series[idx]):
             md[f"tiffslide.level[{lvl}].tile-width"] = page.tilewidth
             md[f"tiffslide.level[{lvl}].tile-height"] = page.tilelength
@@ -920,13 +942,16 @@ class _PropertyParser:
         page: TiffPage = self._tf.pages[0]  # type: ignore[assignment]
         desc = _check_page_description_encoding(page)
         md["tiff.ImageDescription"] = desc
+        md[PROPERTY_NAME_COMMENT] = desc or None
 
         md["tiffslide.series-index"] = 0  # use series 0
         series0 = self._tf.series[0]
 
+        md.update(self.parse_tiff_tags(series0))
+
         # in case mpp wasn't available recover from tags
         if not _has_mpp(md):
-            md.update(self.recover_mpp(series0))
+            md.update(self.recover_mpp(md))
 
         # collect level info
         md.update(self.collect_level_info(series0))
@@ -935,6 +960,7 @@ class _PropertyParser:
     def parse_philips_tiff(self) -> dict[str, Any]:
         """parse Philips tiff properties"""
         md = self.parse_generic_tiff()
+        md[PROPERTY_NAME_COMMENT] = None  # contains the xml metadata
         if self._tf.philips_metadata is None:
             return md
         philips_metadata = ElementTree.fromstring(self._tf.philips_metadata)
