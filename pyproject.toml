@@ -53,7 +53,11 @@ Source = "https://github.com/ap--/tiffslide"
 Changelog = "https://github.com/ap--/tiffslide/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
+dicom = [
+  "pydicom>=3.0.2",
+]
 dev = [
+  "pydicom>=3.0.2",
   "pre-commit",
   "black",
   "pytest>=6",

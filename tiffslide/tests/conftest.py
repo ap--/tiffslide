@@ -22,6 +22,7 @@ import numpy as np
 import pytest
 import tifffile
 from imagecodecs import imwrite
+from imagecodecs import jpeg2k_encode
 from imagecodecs import png_encode
 from PIL import Image
 
@@ -825,6 +826,153 @@ def _write_test_vms(pth, *, subsampling="4:4:4", optimisation_file=True):
     }
     lines = ["[Virtual Microscope Specimen]", *(f"{k}={v}" for k, v in keys.items())]
     pth.write_bytes("\r\n".join(lines).encode())
+    return slide
+
+
+DICOM_TILE = 64, 48  # width, height
+DICOM_SERIES_UID = "1.2.826.0.1.3680043.8.498.1"
+DICOM_SPARSE_TILE = 1, 2  # row and column of the missing tile
+
+
+def _write_test_dicom(
+    directory,
+    *,
+    encoding="jpeg",
+    offset_table="basic",
+    fragments=1,
+    parts=1,
+    sparse=False,
+    focal_planes=1,
+):
+    """write the files of a dicom slide, and return level 0"""
+    import pydicom
+    from pydicom.encaps import encapsulate
+    from pydicom.encaps import encapsulate_extended
+
+    syntax, photometric = {
+        "raw": (pydicom.uid.ExplicitVRLittleEndian, "RGB"),
+        "raw-implicit": (pydicom.uid.ImplicitVRLittleEndian, "RGB"),
+        "raw-planar": (pydicom.uid.ExplicitVRLittleEndian, "RGB"),
+        "jpeg": (pydicom.uid.JPEGBaseline8Bit, "YBR_FULL_422"),
+        "jpeg2000": (pydicom.uid.JPEG2000Lossless, "YBR_RCT"),
+        "jpeg2000-ycbcr": (pydicom.uid.JPEG2000Lossless, "YBR_FULL"),
+    }[encoding]
+    tile_width, tile_height = DICOM_TILE
+    slide = _smooth_image((300, 200))
+
+    def encode(tile):
+        if encoding == "raw-planar":
+            return np.moveaxis(tile, -1, 0).tobytes()
+        if encoding.startswith("raw"):
+            return tile.tobytes()
+        if encoding == "jpeg":
+            buffer = io.BytesIO()
+            Image.fromarray(tile).save(buffer, "JPEG", quality=95, subsampling="4:4:4")
+            return buffer.getvalue()
+        if encoding == "jpeg2000-ycbcr":
+            tile = np.array(Image.fromarray(tile).convert("YCbCr"))
+        return jpeg2k_encode(
+            tile, level=0, codecformat="J2K", mct=encoding == "jpeg2000"
+        )
+
+    def write(name, arr, image_type, spacing=1, is_level=True):
+        height, width, _ = arr.shape
+        size_w, size_h = DICOM_TILE if is_level else (width, height)
+        rows, columns = -(-height // size_h), -(-width // size_w)
+        padded = np.zeros((rows * size_h, columns * size_w, 3), dtype="uint8")
+        padded[:height, :width] = arr
+        frames, positions = [], []
+        for plane, row, column in np.ndindex(focal_planes, rows, columns):
+            if sparse and is_level and (row, column) == DICOM_SPARSE_TILE:
+                continue
+            y, x = row * size_h, column * size_w
+            tile = padded[y : y + size_h, x : x + size_w]
+            if plane != focal_planes // 2:
+                tile = 255 - tile
+            frames.append(encode(tile))
+            positions.append((y + 1, x + 1))
+
+        ds = pydicom.Dataset()
+        ds.file_meta = pydicom.dataset.FileMetaDataset()
+        ds.file_meta.TransferSyntaxUID = syntax
+        ds.SOPClassUID = "1.2.840.10008.5.1.4.1.1.77.1.6"
+        ds.StudyInstanceUID = pydicom.uid.generate_uid()
+        ds.SeriesInstanceUID = DICOM_SERIES_UID
+        ds.PatientName = "Test^Patient"
+        ds.Modality = "SM"
+        ds.BarcodeValue = "1234"
+        ds.ImageType = image_type
+        ds.TotalPixelMatrixColumns, ds.TotalPixelMatrixRows = width, height
+        ds.Columns, ds.Rows = size_w, size_h
+        ds.TotalPixelMatrixFocalPlanes = focal_planes
+        ds.NumberOfOpticalPaths = 1
+        ds.SamplesPerPixel = 3
+        ds.PhotometricInterpretation = photometric
+        ds.PlanarConfiguration = int(encoding == "raw-planar")
+        ds.BitsAllocated, ds.BitsStored, ds.HighBit = 8, 8, 7
+        ds.PixelRepresentation = 0
+        ds.DimensionOrganizationType = "TILED_SPARSE" if sparse else "TILED_FULL"
+
+        measures = pydicom.Dataset()
+        measures.PixelSpacing = [0.00025 * spacing, 0.0005 * spacing]
+        groups = pydicom.Dataset()
+        groups.PixelMeasuresSequence = [measures]
+        ds.SharedFunctionalGroupsSequence = [groups]
+        optical_path = pydicom.Dataset()
+        optical_path.ObjectiveLensPower = 20
+        optical_path.ICCProfile = b"not a real profile"
+        ds.OpticalPathSequence = [optical_path]
+
+        parts_ = min(parts, len(frames))
+        if parts_ > 1:
+            ds.ConcatenationUID = pydicom.uid.generate_uid()
+            ds.SOPInstanceUIDOfConcatenationSource = pydicom.uid.generate_uid()
+            ds.InConcatenationTotalNumber = parts_
+        for part, indices in enumerate(np.array_split(np.arange(len(frames)), parts_)):
+            part_frames = [frames[i] for i in indices]
+            uid = pydicom.uid.generate_uid()
+            ds.SOPInstanceUID = ds.file_meta.MediaStorageSOPInstanceUID = uid
+            ds.NumberOfFrames = len(part_frames)
+            if parts_ > 1:
+                ds.InConcatenationNumber = part + 1
+                ds.ConcatenationFrameOffsetNumber = int(indices[0])
+            if sparse:
+                ds.PerFrameFunctionalGroupsSequence = []
+                for i in indices:
+                    position = pydicom.Dataset()
+                    position.RowPositionInTotalImagePixelMatrix = positions[i][0]
+                    position.ColumnPositionInTotalImagePixelMatrix = positions[i][1]
+                    groups = pydicom.Dataset()
+                    groups.PlanePositionSlideSequence = [position]
+                    ds.PerFrameFunctionalGroupsSequence.append(groups)
+            if encoding.startswith("raw"):
+                ds.PixelData = b"".join(part_frames)
+            elif offset_table == "extended":
+                (
+                    ds.PixelData,
+                    ds.ExtendedOffsetTable,
+                    ds.ExtendedOffsetTableLengths,
+                ) = encapsulate_extended(part_frames)
+            else:
+                ds.PixelData = encapsulate(
+                    part_frames,
+                    fragments_per_frame=fragments,
+                    has_bot=offset_table == "basic",
+                )
+            ds["PixelData"].VR = "OW" if encoding == "raw-implicit" else "OB"
+            # the last part is found first
+            pth = directory / f"{name}_{parts_ - part}.dcm"
+            ds.save_as(pth, enforce_file_format=True)
+
+    level1 = slide.reshape(150, 2, 100, 2, 3).mean(axis=(1, 3)).astype("uint8")
+    write("level0", slide, ["ORIGINAL", "PRIMARY", "VOLUME", "NONE"])
+    resampled = ["DERIVED", "PRIMARY", "VOLUME", "RESAMPLED"]
+    write("a_level1", level1, resampled, spacing=2)
+    for i, name in enumerate(["LABEL", "OVERVIEW"], start=1):
+        image_type = ["ORIGINAL", "PRIMARY", name, "NONE"]
+        arr = _smooth_image((40, 30 * i), i)
+        write(name.lower(), arr, image_type, is_level=False)
+    directory.joinpath("other.txt").write_text("not a dicom file")
     return slide
 
 
