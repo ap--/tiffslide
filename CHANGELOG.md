@@ -17,6 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `tiffslide`: `TiffSlide` instances can be pickled
 
 ### Changed
+- `tiffslide`: require `imagecodecs>=2026.11.11`, `fsspec>=2024.12.0`,
+  `numpy>=2.1` and `pillow>=10.1.0`. Older `imagecodecs` and `fsspec` versions
+  could be installed but broke reading kerchunk-backed slides
+- `ci`: test with the lowest supported versions of the dependencies
 - `ci`: publish to PyPI via trusted publishing only when a GitHub release is
   published (no longer on tag pushes), and stop uploading to TestPyPI
 
