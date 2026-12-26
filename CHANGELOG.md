@@ -43,6 +43,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `tiffslide`: support Hamamatsu VMS slides (`.vms`)
 - `tiffslide`: support DICOM slides. This requires the optional dependency `pydicom`,
   which is installed with `pip install tiffslide[dicom]`
+- `tiffslide.xarray`: add `to_xarray(slide)`, which provides all levels as an
+  `xarray.DataTree`. Requires `pip install tiffslide[xarray]`
 - `tiffslide`: add the `tiffslide.barcode` property for DICOM and Leica SCN files
 
 ### Changed
