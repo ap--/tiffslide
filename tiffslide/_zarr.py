@@ -19,7 +19,10 @@ import zarr
 from fsspec.implementations.reference import ReferenceFileSystem
 from tifffile import TiffFile
 from tifffile.zarr import ZarrTiffStore
+from zarr.abc.store import OffsetByteRequest
+from zarr.abc.store import RangeByteRequest
 from zarr.abc.store import Store
+from zarr.abc.store import SuffixByteRequest
 from zarr.core.buffer import Buffer
 from zarr.core.buffer import BufferPrototype
 from zarr.core.buffer import default_buffer_prototype
@@ -78,6 +81,39 @@ def _store_list_prefix_sync(store: Store, prefix: str) -> list[str]:
         return [key async for key in store.list_prefix(prefix)]
 
     return list(_sync(_collect()))
+
+
+def _slice_buffer(buffer: Buffer, byte_range: ByteRequest | None) -> Buffer:
+    """return the part of the buffer requested by byte_range"""
+    if byte_range is None:
+        return buffer
+    elif isinstance(byte_range, RangeByteRequest):
+        return buffer[byte_range.start : byte_range.end]
+    elif isinstance(byte_range, OffsetByteRequest):
+        return buffer[byte_range.offset :]
+    elif isinstance(byte_range, SuffixByteRequest):
+        return buffer[max(0, len(buffer) - byte_range.suffix) :]
+    else:
+        raise ValueError(f"unexpected byte_range: {byte_range!r}")
+
+
+class _TiffStore(ZarrTiffStore):
+    """ZarrTiffStore with support for byte range requests
+
+    ZarrTiffStore exposes decoded chunks as uncompressed zarr chunks, and
+    zarr>=3.5 reads only the required bytes of uncompressed chunks.
+    """
+
+    async def get(
+        self,
+        key: str,
+        prototype: BufferPrototype,
+        byte_range: ByteRequest | None = None,
+    ) -> Buffer | None:
+        buffer: Buffer | None = await super().get(key, prototype)
+        if buffer is None:
+            return None
+        return _slice_buffer(buffer, byte_range)
 
 
 class _CompositedStore(Store):
@@ -231,8 +267,11 @@ def _get_series_zarr(
     num_decode_threads: int | None = None,
 ) -> Store:
     """return a zarr store from the object"""
-    if isinstance(obj, (TiffFile, NotTiffFile)):
-        zstore: Store = obj.series[series_idx].aszarr(maxworkers=num_decode_threads)  # type: ignore
+    zstore: Store
+    if isinstance(obj, TiffFile):
+        zstore = _TiffStore(obj.series[series_idx], maxworkers=num_decode_threads)
+    elif isinstance(obj, NotTiffFile):
+        zstore = obj.series[series_idx].aszarr()
     elif isinstance(obj, ReferenceFileSystem):
         zstore = FsspecStore(fs=obj, path=f"s{series_idx}", read_only=True)
     else:

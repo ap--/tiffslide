@@ -1,8 +1,13 @@
+import pytest
 from tifffile.zarr import ZarrTiffStore
+from zarr.abc.store import OffsetByteRequest
+from zarr.abc.store import RangeByteRequest
+from zarr.abc.store import SuffixByteRequest
 
 from tiffslide import TiffSlide
 
 # noinspection PyProtectedMember
+from tiffslide._zarr import _store_get_sync
 from tiffslide._zarr import get_zarr_chunk_sizes
 
 
@@ -29,3 +34,18 @@ def test_decode_only_once(wsi_file, monkeypatch):
     # filter out metadata keys — only check chunk data keys
     data_keys = [k for k in called_keys if not k.endswith("zarr.json")]
     assert len(data_keys) == len(set(data_keys))
+
+
+@pytest.mark.parametrize(
+    "byte_range,expected",
+    [
+        (RangeByteRequest(10, 30), slice(10, 30)),
+        (OffsetByteRequest(10), slice(10, None)),
+        (SuffixByteRequest(10), slice(-10, None)),
+    ],
+)
+def test_store_supports_byte_ranges(small_multilevel_img, byte_range, expected):
+    store = TiffSlide(small_multilevel_img).zarr_group.store
+    chunk = _store_get_sync(store, "1/c/0/0/0").to_bytes()
+    part = _store_get_sync(store, "1/c/0/0/0", byte_range=byte_range).to_bytes()
+    assert part == chunk[expected]
