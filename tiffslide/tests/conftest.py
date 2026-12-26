@@ -763,6 +763,71 @@ def _write_test_mrxs(
     return levels
 
 
+VMS_COLUMNS = 256, 128  # width of the images
+VMS_ROWS = 160, 128
+VMS_TILE_WIDTH = 64
+
+
+def _write_test_vms(pth, *, subsampling="4:4:4", optimisation_file=True):
+    """write a hamamatsu vms slide with 2x2 images, and return level 0"""
+    mcu_width = 8 if subsampling == "4:4:4" else 16
+
+    def encode(arr, tile_width=VMS_TILE_WIDTH):
+        buffer = io.BytesIO()
+        Image.fromarray(arr).save(
+            buffer,
+            "JPEG",
+            quality=95,
+            subsampling=subsampling,
+            restart_marker_blocks=tile_width // mcu_width,
+            comment=b"a comment\0ignored",
+        )
+        if b"\xff\xdd" not in buffer.getvalue():
+            pytest.skip("restart markers require a newer version of pillow")
+        return buffer.getvalue()
+
+    slide = _smooth_image((sum(VMS_ROWS), sum(VMS_COLUMNS)))
+    keys = {
+        "NoLayers": "1",
+        "NoJpegColumns": str(len(VMS_COLUMNS)),
+        "NoJpegRows": str(len(VMS_ROWS)),
+    }
+    row_offsets = []
+    for row, height in enumerate(VMS_ROWS):
+        for column, width in enumerate(VMS_COLUMNS):
+            y, x = sum(VMS_ROWS[:row]), sum(VMS_COLUMNS[:column])
+            jpeg = encode(slide[y : y + height, x : x + width])
+            name = f"{pth.stem}({column},{row}).jpg"
+            pth.with_name(name).write_bytes(jpeg)
+            suffix = f"({column},{row})" if row or column else ""
+            keys[f"ImageFile{suffix}"] = name
+
+            scan = jpeg.index(b"\xff\xda") + 2
+            start = scan + int.from_bytes(jpeg[scan : scan + 2], "big")
+            markers = re.finditer(rb"\xff[\xd0-\xd7]", jpeg[start:])
+            starts = [start] + [start + m.end() for m in markers]
+            row_offsets.extend(starts[:: width // VMS_TILE_WIDTH])
+
+    keys["MapFile"] = f"{pth.stem}_map.jpg"
+    pth.with_name(keys["MapFile"]).write_bytes(encode(slide[::4, ::4], 32))
+    keys["MacroImage"] = f"{pth.stem}_macro.jpg"
+    pth.with_name(keys["MacroImage"]).write_bytes(
+        encode(_smooth_image((40, 80), 1), 80)
+    )
+    if optimisation_file:
+        keys["OptimisationFile"] = f"{pth.stem}.opt"
+        data = b"".join(struct.pack("<5q", o, 0, 0, 0, 0) for o in row_offsets[:-1])
+        pth.with_name(keys["OptimisationFile"]).write_bytes(data)
+    keys |= {
+        "PhysicalWidth": str(500 * slide.shape[1]),
+        "PhysicalHeight": str(250 * slide.shape[0]),
+        "SourceLens": "40",
+    }
+    lines = ["[Virtual Microscope Specimen]", *(f"{k}={v}" for k, v in keys.items())]
+    pth.write_bytes("\r\n".join(lines).encode())
+    return slide
+
+
 def _write_test_jpg(
     pth: os.PathLike[str],
     size: tuple[int, int],
