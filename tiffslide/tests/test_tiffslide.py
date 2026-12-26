@@ -17,6 +17,7 @@ import tiffslide
 from tiffslide import TiffFileError
 from tiffslide import TiffSlide
 from tiffslide.tests.conftest import SCN_REGIONS
+from tiffslide.tiffslide import _round_downsamples
 
 
 @pytest.fixture
@@ -502,3 +503,41 @@ def test_read_region_intermediate_level_non_zero_loc(
 
     # if the resulting tile is not symmetric it means we downsampled asymmetrically to the target level
     assert np.all(tile == tile.T), "tile does not sample the checkerboard symmetrically"
+
+
+def test_integer_downsamples(tmp_path):
+    path = tmp_path / "pyramid.tiff"
+    data = np.random.default_rng(0).integers(0, 255, (479, 611, 3), dtype="uint8")
+    kwargs = dict(photometric="rgb", tile=(64, 64))
+    with tifffile.TiffWriter(path) as tif:
+        tif.write(data, subifds=1, **kwargs)
+        tif.write(data[: 4 * 119 : 4, : 4 * 152 : 4], subfiletype=1, **kwargs)
+
+    assert TiffSlide(path).level_downsamples[1] != 4.0
+
+    slide = TiffSlide(path, integer_downsamples=True)
+    assert slide.level_downsamples == (1.0, 4.0)
+    assert slide.properties["tiffslide.level[1].downsample"] == 4.0
+    np.testing.assert_array_equal(
+        slide.read_region((600, 472), 1, (2, 1), as_array=True),
+        data[472:473, 600:608:4],
+    )
+    assert pickle.loads(pickle.dumps(slide)).level_downsamples == (1.0, 4.0)
+
+
+@pytest.mark.parametrize(
+    "size, is_integer",
+    [((250, 125), True), ((251, 126), True), ((249, 124), False), ((400, 200), False)],
+)
+def test_round_downsamples(size, is_integer):
+    md = {
+        "tiffslide.level[0].width": 1001,
+        "tiffslide.level[0].height": 501,
+        "tiffslide.level[0].downsample": 1.0,
+        "tiffslide.level[1].width": size[0],
+        "tiffslide.level[1].height": size[1],
+        "tiffslide.level[1].downsample": (1001 / size[0] + 501 / size[1]) / 2,
+    }
+    original = md["tiffslide.level[1].downsample"]
+    _round_downsamples(md)
+    assert md["tiffslide.level[1].downsample"] == (4.0 if is_integer else original)

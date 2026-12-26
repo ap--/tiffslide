@@ -26,6 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   as openslide
 - `tiffslide`: add `TiffSlide(..., series=...)` to select a different image of the
   file
+- `tiffslide`: add `TiffSlide(..., integer_downsamples=True)` to get exact downsamples
+  like `4.0` instead of `4.0001`
 
 ### Changed
 - `tiffslide`: the `tiff.ResolutionUnit` property is lowercase like in openslide,
