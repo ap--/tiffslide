@@ -39,6 +39,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `tiffslide.region[i].*` properties for Leica SCN files
 - `tiffslide`: add `ventana.*`, `tiffslide.region[i].*`, mpp and objective power
   properties for Ventana BIF files
+- `tiffslide`: support 3DHISTECH Mirax slides (`.mrxs`)
 
 ### Changed
 - `tiffslide`: the associated image of Ventana BIF files is called `macro` instead of

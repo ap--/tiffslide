@@ -34,6 +34,7 @@ from tiffslide._types import Point3D
 from tiffslide._types import SeriesCompositionInfo
 from tiffslide._types import Size3D
 from tiffslide._types import Slice3D
+from tiffslide._virtual import VirtualFile
 
 if TYPE_CHECKING:
     from numpy.typing import DTypeLike
@@ -207,6 +208,13 @@ def _get_series_zarr(
     zstore: Store
     if isinstance(obj, TiffFile):
         zstore = _TiffStore(obj.series[series_idx], maxworkers=num_decode_threads)
+    elif isinstance(obj, VirtualFile):
+        zstore = _CompositedStore(
+            {
+                str(lvl): level.open_level(threaded=num_decode_threads != 1)
+                for lvl, level in enumerate(obj.series[series_idx].levels)
+            }
+        )
     elif isinstance(obj, NotTiffFile):
         zstore = obj.series[series_idx].aszarr()
     elif isinstance(obj, ReferenceFileSystem):
