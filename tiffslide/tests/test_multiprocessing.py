@@ -2,6 +2,7 @@ import copy
 import io
 import multiprocessing
 import pickle
+import sys
 
 import fsspec
 import numpy as np
@@ -13,8 +14,8 @@ from tiffslide._kerchunk import from_kerchunk
 from tiffslide._kerchunk import to_kerchunk
 
 requires_fork = pytest.mark.skipif(
-    "fork" not in multiprocessing.get_all_start_methods(),
-    reason="platform doesn't support fork",
+    not sys.platform.startswith("linux"),
+    reason="fork is unavailable on windows and unreliable on macos",
 )
 
 
