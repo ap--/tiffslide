@@ -124,6 +124,16 @@ def test_image_get_thumbnail(slide, use_embedded):
     assert max(thumb.size) == 200
 
 
+def test_embedded_thumbnail_needs_to_be_large_enough(slide):
+    if "thumbnail" not in slide.associated_images:
+        pytest.skip("no embedded thumbnail")
+    width, height = slide.associated_images["thumbnail"].size
+    # the size is limited by the height
+    size = (width - 1, 2 * height)
+    thumb = slide.get_thumbnail(size, use_embedded=True)
+    np.testing.assert_array_equal(thumb, slide.get_thumbnail(size))
+
+
 def test_image_associated_images(slide):
     assoc = slide.associated_images
     assert repr(assoc)
@@ -311,6 +321,20 @@ def test_read_region_padding_partially_oob(slide, loc):
         r = slide.read_region(loc, 0, size, as_array=True, padding=True)
 
     assert not _all_padding(r), f"{loc!r}"
+
+
+@pytest.mark.parametrize("lvl", [-1, 100])
+def test_read_region_oob_level_returns_image(slide, lvl):
+    with pytest.warns(UserWarning, match="out-of-bounds"):
+        img = slide.read_region((0, 0), lvl, (50, 40))
+    assert img.size == (50, 40)
+    assert img.mode == slide.read_region((0, 0), 0, (1, 1)).mode
+
+
+def test_read_region_oob_level_composited(scn_file):
+    with pytest.warns(UserWarning, match="out-of-bounds"):
+        arr = TiffSlide(scn_file).read_region((0, 0), 100, (50, 40), as_array=True)
+    assert arr.shape == (40, 50, 3)
 
 
 def test_read_region_nopadding_oob(slide):

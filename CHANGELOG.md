@@ -12,6 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `tiffslide`: slides opened before a fork no longer return wrong pixels or raise
   decoder errors in the forked processes, for example in pytorch dataloaders with
   `num_workers>1`
+- `tiffslide`: `read_region()` returns an image instead of an array for
+  out-of-range levels, and doesn't raise a `KeyError` for Leica SCN files
+- `tiffslide`: `get_thumbnail(..., use_embedded=True)` only uses the embedded
+  thumbnail if both its width and height are large enough
+- `tiffslide`: support reading images and thumbnails from kerchunk-backed slides
 
 ### Added
 - `tiffslide`: `TiffSlide` instances can be pickled

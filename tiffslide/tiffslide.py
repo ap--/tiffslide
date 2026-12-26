@@ -178,9 +178,10 @@ class TiffSlide:
         if self._closed:
             raise ValueError("can't pickle a closed slide")
         state: dict[str, Any] = {"_source": self._source}
-        if "properties" in self.__dict__:
-            # prevents parsing the metadata again
-            state["properties"] = self.properties
+        for name in ("properties", "_profile"):
+            if name in self.__dict__:
+                # prevents parsing the metadata again
+                state[name] = self.__dict__[name]
         return state
 
     def __setstate__(self, state: dict[str, Any]) -> None:
@@ -225,7 +226,8 @@ class TiffSlide:
             except AttributeError:
                 pass
             del grp
-        if self._open_file is not None:
+        if hasattr(self._open_file, "close"):
+            # filesystems of kerchunk-backed slides don't need to be closed
             self._open_file.close()
         self._closed = True
 
@@ -432,7 +434,8 @@ class TiffSlide:
             )
 
             depth, dtype = get_zarr_depth_and_dtype(self.zarr_group, axes)
-            return np.zeros((_rh, _rw, depth), dtype=dtype)
+            empty = np.zeros((_rh, _rw, depth), dtype=dtype)
+            return empty if as_array else self._to_image(empty)
 
         rx0, ry0 = self._read_region_loc_transform((base_x, base_y), level)
         rx1 = rx0 + _rw
@@ -491,12 +494,11 @@ class TiffSlide:
                 constant_values=0,
             )
 
-        if as_array:
-            return arr
-        elif axes == "YX":
-            image = Image.fromarray(arr[..., 0])
-        else:
-            image = Image.fromarray(arr)
+        return arr if as_array else self._to_image(arr)
+
+    def _to_image(self, arr: npt.NDArray[np.int_]) -> Image.Image:
+        """convert an array with axes YXS to a PIL.Image"""
+        image = Image.fromarray(arr[..., 0] if arr.shape[-1] == 1 else arr)
         if self._profile is not None:
             image.info["icc_profile"] = self._profile
         return image
@@ -533,30 +535,28 @@ class TiffSlide:
             than the highest level) to generate the thumbnail image
 
         """
-        if (
-            use_embedded
-            and "thumbnail" in self.associated_images
-            and size <= self.associated_images.series_map["thumbnail"].shape[1::-1]
-        ):
-            thumb_byte_size = self.associated_images.series_map["thumbnail"].size
-        else:
-            thumb_byte_size = -1
-
         slide_w, slide_h = self.dimensions
         thumb_w, thumb_h = size
         downsample = max(slide_w / thumb_w, slide_h / thumb_h)
         level = self.get_best_level_for_downsample(downsample)
 
-        idx = self.properties["tiffslide.series-index"]
-        level_byte_size = self.ts_tifffile.series[idx].levels[level].size
+        level_w, level_h = self.level_dimensions[level]
 
-        if 0 < thumb_byte_size < level_byte_size:
-            # read the embedded thumbnail if it uses fewer bytes
+        embedded_w = embedded_h = 0
+        if use_embedded and "thumbnail" in self.associated_images:
+            series = self.associated_images.series_map["thumbnail"]
+            embedded_w, embedded_h = series.shape[1::-1]
+
+        if (
+            thumb_w <= embedded_w
+            and thumb_h <= embedded_h
+            and embedded_w * embedded_h < level_w * level_h
+        ):
+            # read the embedded thumbnail if it has fewer pixels
             img = self.associated_images["thumbnail"]
         else:
             # read the best suited level
-            _level_dimensions = self.level_dimensions[level]
-            img = self.read_region((0, 0), level, _level_dimensions)
+            img = self.read_region((0, 0), level, (level_w, level_h))
 
         # now composite the thumbnail
         thumb = Image.new(
