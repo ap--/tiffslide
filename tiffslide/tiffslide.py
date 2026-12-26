@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import itertools
 import math
 import os.path
 import threading
@@ -113,12 +114,14 @@ class TiffSlide:
     _tifffile_cls: type[Any] = TiffFile
     _closed = False
     _series: int | None = None
+    _integer_downsamples: bool = False
 
     def __init__(
         self,
         filename: PathOrFileOrBufferLike,
         *,
         series: int | None = None,
+        integer_downsamples: bool = False,
         tifffile_options: dict[str, Any] | None = None,
         storage_options: dict[str, Any] | None = None,
     ) -> None:
@@ -134,6 +137,12 @@ class TiffSlide:
             in `TiffSlide(...).ts_tifffile.series`. The properties of a manually
             selected series only contain its own metadata, and series of Leica SCN
             files are not composited.
+        integer_downsamples:
+            Report downsamples as integers. Downsamples are calculated from the
+            size of the levels like in openslide, which returns for example 4.0001
+            instead of 4.0 if the size of level 0 isn't divisible by 4. This also
+            changes which pixels `read_region` returns for lower resolution levels.
+            Downsamples that aren't explained by rounding the size are unchanged.
         tifffile_options:
             a dictionary with keyword arguments passed to the TiffFile constructor
         storage_options:
@@ -157,6 +166,7 @@ class TiffSlide:
                     f"series={series!r} is out of range, the file has {series_count} series"
                 )
             self._series = series
+        self._integer_downsamples = integer_downsamples
 
     def _init_from_source(self, source: SlideSource, *, open_file: Any) -> None:
         self._source = source
@@ -195,7 +205,11 @@ class TiffSlide:
     def __getstate__(self) -> dict[str, Any]:
         if self._closed:
             raise ValueError("can't pickle a closed slide")
-        state: dict[str, Any] = {"_source": self._source, "_series": self._series}
+        state: dict[str, Any] = {
+            "_source": self._source,
+            "_series": self._series,
+            "_integer_downsamples": self._integer_downsamples,
+        }
         for name in ("properties", "_profile"):
             if name in self.__dict__:
                 # prevents parsing the metadata again
@@ -313,13 +327,19 @@ class TiffSlide:
     @cached_property
     def level_downsamples(self) -> tuple[float, ...]:
         """return the downsampling factors of levels as a list"""
-        w0, h0 = self.dimensions
-        return tuple(((w0 / w) + (h0 / h)) / 2.0 for w, h in self.level_dimensions)
+        prop = self.properties
+        return tuple(
+            prop[f"tiffslide.level[{lvl}].downsample"]
+            for lvl in range(self.level_count)
+        )
 
     @cached_property
     def properties(self) -> dict[str, Any]:
         """image properties / metadata as a dict"""
-        return _PropertyParser(self._tifffile, series=self._series).parse()
+        md = _PropertyParser(self._tifffile, series=self._series).parse()
+        if self._integer_downsamples:
+            _round_downsamples(md)
+        return md
 
     @cached_property
     def associated_images(self) -> _LazyAssociatedImagesDict:
@@ -741,6 +761,19 @@ def _prepare_tifffile(
 
 
 # --- property / metadata related functionality -------------------------------
+
+
+def _round_downsamples(md: dict[str, Any]) -> None:
+    """replace downsamples with integers if they only differ due to rounded sizes"""
+    size0 = md["tiffslide.level[0].width"], md["tiffslide.level[0].height"]
+    for lvl in itertools.count():
+        prefix = f"tiffslide.level[{lvl}]"
+        if f"{prefix}.downsample" not in md:
+            break
+        size = md[f"{prefix}.width"], md[f"{prefix}.height"]
+        downsample = round(md[f"{prefix}.downsample"])
+        if all(abs(s0 - s * downsample) < downsample for s0, s in zip(size0, size)):
+            md[f"{prefix}.downsample"] = float(downsample)
 
 
 class _PropertyParser:
