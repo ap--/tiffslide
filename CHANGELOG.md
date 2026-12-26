@@ -41,6 +41,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   properties for Ventana BIF files
 - `tiffslide`: support 3DHISTECH Mirax slides (`.mrxs`)
 - `tiffslide`: support Hamamatsu VMS slides (`.vms`)
+- `tiffslide`: support DICOM slides. This requires the optional dependency `pydicom`,
+  which is installed with `pip install tiffslide[dicom]`
+- `tiffslide`: add the `tiffslide.barcode` property for DICOM and Leica SCN files
 
 ### Changed
 - `tiffslide`: the associated image of Ventana BIF files is called `macro` instead of

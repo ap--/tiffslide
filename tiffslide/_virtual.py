@@ -208,6 +208,11 @@ class VirtualFile:
         """return the properties of the slide except for the level information"""
         raise NotImplementedError
 
+    @property
+    def icc_profile(self) -> bytes | None:
+        """color profile of the slide"""
+        return None
+
     def read(self, path: str, offset: int = 0, size: int | None = None) -> bytes:
         """read a part of a file. This can be used from multiple threads."""
         end = None if size is None else offset + size

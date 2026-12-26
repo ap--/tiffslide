@@ -40,6 +40,7 @@ from tiffslide._bif import get_bif_series_name
 from tiffslide._bif import parse_bif_layout
 from tiffslide._bif import parse_bif_metadata
 from tiffslide._compat import NotTiffFile
+from tiffslide._dicom import DicomFile
 from tiffslide._leica import parse_leica_scn
 from tiffslide._mirax import MiraxFile
 from tiffslide._ndpi import get_ndpi_levels
@@ -712,7 +713,7 @@ TF = TypeVar("TF", TiffFile, NotTiffFile)
 
 def _open_virtual_file(fs: AbstractFileSystem, path: str) -> VirtualFile | None:
     """open slides that don't consist of a single tiff file"""
-    for file_cls in (MiraxFile, VmsFile):
+    for file_cls in (MiraxFile, VmsFile, DicomFile):
         if file_cls.detect(fs, path):
             return file_cls(fs, path)
     return None
@@ -1051,6 +1052,7 @@ class _PropertyParser:
         leica_md = {
             "leica.aperture": image0.aperture and float(image0.aperture),
             "leica.barcode": collection.barcode,
+            "tiffslide.barcode": collection.barcode,
             "leica.creation-date": image0.creation_date,
             "leica.device-model": image0.device_model,
             "leica.device-version": image0.device_version,
@@ -1308,12 +1310,16 @@ def _parse_metadata_aperio(desc: str) -> dict[str, Any]:
 class _IccParser:
     """parse ICC profile from tiff tags"""
 
-    def __init__(self, tf: TiffFile, *, series: int | None = None) -> None:
+    def __init__(
+        self, tf: TiffFile | VirtualFile, *, series: int | None = None
+    ) -> None:
         self._tf = tf
         self._series = series
 
     def parse(self) -> bytes | None:
         """return the ICC profile if present"""
+        if isinstance(self._tf, VirtualFile):
+            return self._tf.icc_profile if self._series is None else None
         page: Any
         if self._series is None and self._tf.is_bif:
             page = self._tf.series[0][0]
