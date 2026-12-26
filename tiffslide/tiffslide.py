@@ -23,6 +23,7 @@ from xml.etree import ElementTree
 import numpy as np
 import tifffile
 import zarr
+from fsspec import AbstractFileSystem
 from fsspec.core import url_to_fs
 from fsspec.implementations.local import LocalFileSystem
 from fsspec.implementations.reference import ReferenceFileSystem
@@ -40,6 +41,7 @@ from tiffslide._bif import parse_bif_layout
 from tiffslide._bif import parse_bif_metadata
 from tiffslide._compat import NotTiffFile
 from tiffslide._leica import parse_leica_scn
+from tiffslide._mirax import MiraxFile
 from tiffslide._ndpi import get_ndpi_levels
 from tiffslide._ndpi import get_scaled_level_size
 from tiffslide._quickhash import quickhash1_tiff
@@ -49,6 +51,7 @@ from tiffslide._types import PathOrFileOrBufferLike
 from tiffslide._types import SeriesCompositionInfo
 from tiffslide._types import Slice3D
 from tiffslide._types import TiffFileIO
+from tiffslide._virtual import VirtualFile
 from tiffslide._zarr import get_zarr_depth_and_dtype
 from tiffslide._zarr import get_zarr_selection
 from tiffslide._zarr import get_zarr_store
@@ -236,7 +239,7 @@ class TiffSlide:
             raise RuntimeError(
                 "instance is backed by kerchunk: no ts_tifffile available"
             )
-        elif not isinstance(self._tifffile, (TiffFile, NotTiffFile)):
+        elif not isinstance(self._tifffile, (TiffFile, NotTiffFile, VirtualFile)):
             raise NotImplementedError(
                 f"instance backed by {type(self._tifffile).__name__}"
             )
@@ -706,6 +709,14 @@ class _LazyAssociatedImagesDict(Mapping[str, Image.Image]):
 TF = TypeVar("TF", TiffFile, NotTiffFile)
 
 
+def _open_virtual_file(fs: AbstractFileSystem, path: str) -> VirtualFile | None:
+    """open slides that don't consist of a single tiff file"""
+    for file_cls in (MiraxFile,):
+        if file_cls.detect(fs, path):
+            return file_cls(fs, path)
+    return None
+
+
 def _prepare_tifffile(
     fb: PathOrFileOrBufferLike,
     *,
@@ -750,6 +761,11 @@ def _prepare_tifffile(
 
         fs, path = fb.fs, fb.path
 
+        if _cls is TiffFile:
+            virtual_file = _open_virtual_file(fs, path)
+            if virtual_file is not None:
+                return virtual_file  # type: ignore[return-value]
+
         # set name for tifffile.FileHandle
         if "name" not in tf_kw:
             if hasattr(fb, "full_name"):
@@ -764,6 +780,12 @@ def _prepare_tifffile(
         # provided a string like url
         urlpath = os.fspath(fb)
         fs, path = url_to_fs(urlpath, **st_kw)
+
+        if _cls is TiffFile:
+            virtual_file = _open_virtual_file(fs, path)
+            if virtual_file is not None:
+                return virtual_file  # type: ignore[return-value]
+
         if isinstance(fs, LocalFileSystem):
             return _cls(path, **tf_kw)
         else:
@@ -831,7 +853,9 @@ class _PropertyParser:
         )
 
     @classmethod
-    def detect_format(cls, tf: TiffFile) -> str:
+    def detect_format(cls, tf: TiffFile | VirtualFile) -> str:
+        if isinstance(tf, VirtualFile):
+            return tf.vendor
         for prop, vendor in cls.vendor_map.items():
             if getattr(tf, f"is_{prop}"):
                 return vendor
@@ -946,8 +970,19 @@ class _PropertyParser:
         is_default_series = self._series == 0 and fmt not in ("leica", "ventana")
         if self._series is not None and not is_default_series:
             return self.parse_series(self._series, vendor=fmt)
+        if isinstance(self._tf, VirtualFile):
+            return self.parse_virtual_file(self._tf)
         fmt = fmt.replace("-", "_")  # generic-tiff
         return getattr(self, f"parse_{fmt}")()  # type: ignore
+
+    def parse_virtual_file(self, file: VirtualFile) -> dict[str, Any]:
+        """parse properties of slides that don't consist of a single tiff file"""
+        md = self.new_metadata()
+        md[PROPERTY_NAME_VENDOR] = file.vendor
+        md["tiffslide.series-index"] = 0
+        md.update(self.collect_level_info(self._tf.series[0]))
+        md.update(file.get_properties())
+        return md
 
     def parse_series(self, idx: int, *, vendor: str) -> dict[str, Any]:
         """parse properties of a specific series, ignoring metadata of the main image"""

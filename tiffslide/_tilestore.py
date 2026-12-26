@@ -337,26 +337,32 @@ class Mosaic:
         shape: tuple[int, int, int],
         chunks: tuple[int, int] = (512, 512),
         dtype: DTypeLike = np.uint8,
-        fill_value: int = 0,
+        fill_value: int | tuple[int, ...] = 0,
         threaded: bool = True,
     ) -> TileStore:
         """return a zarr store for the image
 
         Parameters
         ----------
+        fill_value:
+            value or color of pixels that aren't covered by tiles
         read_source:
             returns the decoded source image. This should be cached, since multiple
             tiles and chunks use the same source image.
         """
         ids, tiles = self._chunk_index(shape, chunks)
         columns = -(-shape[1] // chunks[1])
+        fill_color = np.broadcast_to(fill_value, shape[2:])
+        # zarr only supports a single value for missing chunks
+        has_scalar_fill_value = bool((fill_color == fill_color[0]).all())
 
         def read_chunk(row: int, column: int) -> NDArray[Any] | None:
             chunk_id = row * columns + column
             start, stop = np.searchsorted(ids, [chunk_id, chunk_id + 1])
-            if start == stop:
+            if start == stop and has_scalar_fill_value:
                 return None
-            chunk = np.full((*chunks, shape[2]), fill_value, dtype=dtype)
+            chunk = np.empty((*chunks, shape[2]), dtype=dtype)
+            chunk[:] = fill_color
             y, x = row * chunks[0], column * chunks[1]
             for tile in tiles[start:stop]:
                 source = read_source(int(self.source[tile]))
@@ -378,6 +384,6 @@ class Mosaic:
             chunks=chunks,
             dtype=dtype,
             read_chunk=read_chunk,
-            fill_value=fill_value,
+            fill_value=int(fill_color[0]),
             threaded=threaded,
         )

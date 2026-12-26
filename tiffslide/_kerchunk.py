@@ -24,6 +24,7 @@ from fsspec.asyn import sync as _fsspec_sync
 from imagecodecs.zarr import register_codecs
 
 from tiffslide._source import SlideSource
+from tiffslide._virtual import VirtualFile
 from tiffslide.tiffslide import TiffSlide
 
 if TYPE_CHECKING:
@@ -72,6 +73,8 @@ def to_kerchunk(
     templatename: str | None = None,
 ) -> KerchunkSpec:
     """take a tiffslide instance and extract a kerchunk representation"""
+    if isinstance(slide.ts_tifffile, VirtualFile):
+        raise NotImplementedError("only slides stored in tiff files can be kerchunked")
     if slide.ts_tifffile.filename is None:
         raise ValueError("can't kerchunk a slide that's not backed by a named file")
 

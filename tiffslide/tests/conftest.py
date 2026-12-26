@@ -11,6 +11,7 @@ import shutil
 import struct
 import sys
 import urllib.request
+import zlib
 from itertools import cycle
 from itertools import groupby
 from itertools import islice
@@ -21,6 +22,7 @@ import numpy as np
 import pytest
 import tifffile
 from imagecodecs import imwrite
+from imagecodecs import png_encode
 from PIL import Image
 
 # openslide aperio test images (CC0-1.0), tried in order
@@ -562,6 +564,203 @@ def _write_test_bif(
             )
     slide[~scanned] = 0
     return slide
+
+
+MRXS_IMAGE = 64, 48  # width, height
+MRXS_SLIDE_ID = "0123456789ABCDEF"
+MRXS_BACKGROUND = 240, 230, 220
+MRXS_LEVELS = 4
+
+
+def _write_test_mrxs(
+    pth, *, positions="compressed", overlap=8, image_format="PNG", first_concat=0
+):
+    """write a mirax slide with 4x4 photos, and return the arrays of all levels
+
+    Photos are divided into 2x2 images. If `positions` is None, they are on a regular
+    grid. One photo in the middle is missing. Neighboring photos have a different
+    brightness.
+    """
+    width, height = MRXS_IMAGE
+    photos, divisions = 4, 2
+    images = photos * divisions
+    photo_w, photo_h = width * divisions, height * divisions
+
+    # all positions can be divided by 8 to be at a full pixel in all levels
+    rng = np.random.default_rng(0)
+    xy = np.stack(np.meshgrid(np.arange(photos), np.arange(photos)), axis=-1)
+    xy = xy.reshape(-1, 2) * [photo_w - overlap, photo_h - overlap]
+    if positions is not None:
+        xy[1:] += rng.choice([0, 8], size=(len(xy) - 1, 2)) * (xy[1:] == 0)
+        xy[1:] -= rng.choice([0, 8], size=(len(xy) - 1, 2)) * (xy[1:] > 8)
+    missing = 6
+    # number of the smallest possible images in an image of level 0
+    concat0 = 2**first_concat
+
+    slide_w = photos * photo_w - (photos - 1) * overlap
+    slide_h = photos * photo_h - (photos - 1) * overlap
+    slide = _smooth_image((slide_h, slide_w))
+    # images are stored next to each other without overlaps
+    camera = np.zeros((photos * photo_h, photos * photo_w, 3), dtype="uint8")
+    camera[:] = MRXS_BACKGROUND
+    levels = [
+        np.full((slide_h // 2**lvl, slide_w // 2**lvl, 3), MRXS_BACKGROUND, "uint8")
+        for lvl in range(MRXS_LEVELS)
+    ]
+
+    def downsample(arr, lvl):
+        ds = 2**lvl
+        h, w, c = arr.shape
+        arr = arr.reshape(h // ds, ds, w // ds, ds, c).mean(axis=(1, 3))
+        return np.rint(arr).astype("uint8")
+
+    for i, (x, y) in enumerate(xy):
+        if i == missing:
+            continue
+        photo = slide[y : y + photo_h, x : x + photo_w] + np.uint8(i % 3 * 10)
+        row, column = divmod(i, photos)
+        cy, cx = row * photo_h, column * photo_w
+        camera[cy : cy + photo_h, cx : cx + photo_w] = photo
+        for lvl, level in enumerate(levels[1:], start=1):
+            tile = downsample(photo, lvl)
+            y0, x0 = y // 2**lvl, x // 2**lvl
+            level[y0 : y0 + tile.shape[0], x0 : x0 + tile.shape[1]] = tile
+    # images at the bottom right are on top
+    for row, column in np.ndindex(images, images):
+        i = (row // divisions) * photos + column // divisions
+        if i != missing:
+            x0, y0 = xy[i] + [column % divisions * width, row % divisions * height]
+            image = camera[row * height :, column * width :][:height, :width]
+            levels[0][y0 : y0 + height, x0 : x0 + width] = image
+
+    # --- data files ---
+    data_files = [bytearray(b"header"), bytearray(b"other header")]
+
+    def add_data(data):
+        file = len(data_files[0]) > len(data_files[1])
+        offset = len(data_files[file])
+        data_files[file] += data
+        return offset, len(data), int(file)
+
+    def encode(arr, codec=image_format):
+        if codec == "PNG":
+            return png_encode(arr)
+        buffer = io.BytesIO()
+        Image.fromarray(arr).save(buffer, format=codec[:4].rstrip("2"), quality=95)
+        return buffer.getvalue()
+
+    level_entries = []
+    for lvl in range(MRXS_LEVELS):
+        entries = []
+        arr = downsample(camera, lvl)
+        for row, column in np.ndindex(images >> lvl, images >> lvl):
+            photo = (row // divisions) * photos + column // divisions
+            if lvl <= 1 and (photo if lvl == 0 else row * photos + column) == missing:
+                continue
+            tile = arr[row * height :, column * width :][:height, :width]
+            index = (row * images * concat0 + column) * 2**lvl * concat0
+            entries.append((index, *add_data(encode(tile))))
+        level_entries.append(entries)
+
+    records = {
+        "ScanDataLayer_SlideThumbnail": encode(_smooth_image((50, 30), 1), "JPEG"),
+        "ScanDataLayer_Unused": b"unused",
+        "ScanDataLayer_SlideBarcode": encode(_smooth_image((20, 30), 2), "JPEG"),
+        "ScanDataLayer_SlidePreview": encode(_smooth_image((40, 30), 3), "JPEG"),
+    }
+    names = [("Scan data layer", list(records))]
+    if positions is not None:
+        dtype = [("flag", "u1"), ("x", "<i4"), ("y", "<i4")]
+        buffer = np.zeros(len(xy), dtype=dtype)
+        buffer["x"], buffer["y"] = xy.T
+        buffer[missing] = 0
+        if positions == "compressed":
+            names.append(("StitchingIntensityLayer", ["Level"]))
+            records["positions"] = zlib.compress(buffer.tobytes())
+        else:
+            names.append(("VIMSLIDE_POSITION_BUFFER", ["default"]))
+            records["positions"] = buffer.tobytes()
+
+    # --- index file ---
+    index = bytearray(b"01.02" + MRXS_SLIDE_ID.encode())
+    root = len(index)
+
+    def add_ints(*values):
+        offset = len(index)
+        index.extend(struct.pack(f"<{len(values)}i", *values))
+        return offset
+
+    add_ints(0, 0)
+    level_pointers = []
+    for entries in level_entries:
+        # distribute the entries to two pages
+        half = (len(entries) + 1) // 2
+        next_page = len(index) + 4 * (2 + 4 * half)
+        page1 = add_ints(half, next_page, *sum(entries[:half], ()))
+        add_ints(len(entries) - half, 0, *sum(entries[half:], ()))
+        level_pointers.append(add_ints(0, page1))
+    record_pointers = []
+    for data in records.values():
+        page = add_ints(1, 0, 0, 0, *add_data(data))
+        record_pointers.append(add_ints(0, page))
+    struct.pack_into(
+        "<2i", index, root, add_ints(*level_pointers), add_ints(*record_pointers)
+    )
+
+    # --- Slidedat.ini ---
+    ini = [
+        "[GENERAL]",
+        f"SLIDE_ID = {MRXS_SLIDE_ID}",
+        f"IMAGENUMBER_X = {images * concat0}",
+        f"IMAGENUMBER_Y = {images * concat0}",
+        "OBJECTIVE_MAGNIFICATION = 20",
+        f"CameraImageDivisionsPerSide = {divisions * concat0}",
+        "[HIERARCHICAL]",
+        "INDEXFILE = Index.dat",
+        "HIER_COUNT = 1",
+        f"NONHIER_COUNT = {len(names)}",
+        "HIER_0_NAME = Slide zoom level",
+        f"HIER_0_COUNT = {MRXS_LEVELS}",
+    ]
+    for lvl in range(MRXS_LEVELS):
+        ini.append(f"HIER_0_VAL_{lvl}_SECTION = LAYER_0_LEVEL_{lvl}_SECTION")
+    for i, (name, values) in enumerate(names):
+        ini += [f"NONHIER_{i}_NAME = {name}", f"NONHIER_{i}_COUNT = {len(values)}"]
+        for j, value in enumerate(values):
+            ini.append(f"NONHIER_{i}_VAL_{j} = {value}")
+            ini.append(f"NONHIER_{i}_VAL_{j}_SECTION = NONHIER_{i}_LEVEL_{j}_SECTION")
+    r, g, b = MRXS_BACKGROUND
+    for lvl in range(MRXS_LEVELS):
+        ini += [
+            f"[LAYER_0_LEVEL_{lvl}_SECTION]",
+            f"IMAGE_FILL_COLOR_BGR = {b << 16 | g << 8 | r}",
+            f"MICROMETER_PER_PIXEL_X = {0.5 * 2**lvl}",
+            f"MICROMETER_PER_PIXEL_Y = {0.25 * 2**lvl}",
+            f"DIGITIZER_WIDTH = {width}",
+            f"DIGITIZER_HEIGHT = {height}",
+            f"OVERLAP_X = {overlap / 2**lvl:g}",
+            f"OVERLAP_Y = {overlap / 2**lvl:g}",
+            f"IMAGE_CONCAT_FACTOR = {1 if lvl else first_concat}",
+            f"IMAGE_FORMAT = {image_format}",
+        ]
+    for j, key in enumerate(["THUMBNAIL", None, "BARCODE", "PREVIEW"]):
+        if key:
+            ini.append(f"[NONHIER_0_LEVEL_{j}_SECTION]")
+            ini.append(f"{key}_IMAGE_TYPE = JPEG")
+    ini += ["[DATAFILE]", f"FILE_COUNT = {len(data_files)}"]
+    ini += [f"FILE_{i} = Data{i:04d}.dat" for i in range(len(data_files))]
+
+    directory = pth.with_suffix("")
+    directory.mkdir()
+    for i, data in enumerate(data_files):
+        directory.joinpath(f"Data{i:04d}.dat").write_bytes(data)
+    directory.joinpath("Index.dat").write_bytes(index)
+    directory.joinpath("Slidedat.ini").write_bytes(
+        b"\xef\xbb\xbf" + "\r\n".join(ini).encode()
+    )
+    # the main file is a small image of the slide
+    pth.write_bytes(encode(levels[-1], "JPEG"))
+    return levels
 
 
 def _write_test_jpg(
