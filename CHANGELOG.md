@@ -36,6 +36,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `tiffslide.region[i].*` properties for Leica SCN files
 
 ### Changed
+- `tiffslide`: Hamamatsu NDPI files have the same levels as in openslide. The levels
+  between the stored ones are decoded from the stored tiles. This changes the index
+  of the stored levels, for example level 1 has a downsample of 2 instead of 4
 - `tiffslide`: associated images of Leica SCN files no longer contain the scanned
   regions that are already part of the slide
 - `tiffslide`: the `tiff.ResolutionUnit` property is lowercase like in openslide,
