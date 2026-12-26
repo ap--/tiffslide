@@ -554,6 +554,6 @@ def svs_small_props():
         'tiffslide.mpp-x': 0.499,
         'tiffslide.mpp-y': 0.499,
         'tiffslide.objective-power': 20,
-        'tiffslide.quickhash-1': None,
+        'tiffslide.quickhash-1': '6335ea0e6cc54c2cba64bb265d3c713a50cd84484924e3a9c109558c13521d5c',
         'tiffslide.vendor': 'aperio',
     }  # fmt: skip
