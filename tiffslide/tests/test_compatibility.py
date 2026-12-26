@@ -105,6 +105,22 @@ def test_dimensions(ts_slide, os_slide):
     assert ts_slide.dimensions == os_slide.dimensions
 
 
+def test_tiff_properties(ts_slide, os_slide):
+    def _normalize(value):
+        try:
+            return float(value)
+        except ValueError:
+            return value
+
+    ts_props = {k: v for k, v in ts_slide.properties.items() if k.startswith("tiff.")}
+    os_props = {k: v for k, v in os_slide.properties.items() if k.startswith("tiff.")}
+    # the leica and philips xml is only available in tiffslide
+    os_props.setdefault("tiff.ImageDescription", ts_props["tiff.ImageDescription"])
+    assert {k: _normalize(v) for k, v in ts_props.items()} == {
+        k: _normalize(v) for k, v in os_props.items()
+    }
+
+
 def test_level_count(ts_slide, os_slide, file_name):
     if matches(file_name, vendor="hamamatsu"):
         pytest.xfail("'ndpi' no computed levels")

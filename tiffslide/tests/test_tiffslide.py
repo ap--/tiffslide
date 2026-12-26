@@ -10,6 +10,7 @@ import fsspec
 import numpy
 import numpy as np
 import pytest
+import tifffile
 
 import tiffslide
 from tiffslide import TiffFileError
@@ -86,6 +87,49 @@ def test_image_properties(slide, svs_small_props):
         assert slide.properties == svs_small_props
     else:
         pytest.skip("needs examples")
+
+
+def test_tiff_tag_properties(tmp_path):
+    path = tmp_path / "tags.tiff"
+    strings = {
+        "Make": 271,
+        "Model": 272,
+        "Artist": 315,
+        "HostComputer": 316,
+        "Copyright": 33432,
+        "DocumentName": 269,
+    }
+    tifffile.imwrite(
+        path,
+        np.zeros((64, 64, 3), dtype="uint8"),
+        photometric="rgb",
+        description="some description",
+        software="some software",
+        datetime="2022:01:02 03:04:05",
+        resolution=(20_000, 40_000),
+        resolutionunit="CENTIMETER",
+        metadata=None,
+        extratags=[
+            *((code, 2, None, f"some {name}", True) for name, code in strings.items()),
+            (286, 5, 1, (5, 2), True),
+            (287, 5, 1, (7, 2), True),
+        ],
+    )
+    props = TiffSlide(path).properties
+    assert {k: v for k, v in props.items() if k.startswith("tiff.")} == {
+        "tiff.ImageDescription": "some description",
+        "tiff.Software": "some software",
+        "tiff.DateTime": "2022:01:02 03:04:05",
+        "tiff.ResolutionUnit": "centimeter",
+        "tiff.XResolution": 20_000.0,
+        "tiff.YResolution": 40_000.0,
+        "tiff.XPosition": 2.5,
+        "tiff.YPosition": 3.5,
+        **{f"tiff.{name}": f"some {name}" for name in strings},
+    }
+    assert props["tiffslide.comment"] == "some description"
+    assert props["tiffslide.mpp-x"] == 0.5
+    assert props["tiffslide.mpp-y"] == 0.25
 
 
 def test_image_get_best_level_for_downsample(slide):

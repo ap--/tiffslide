@@ -509,6 +509,7 @@ def svs_small_props():
         'aperio.Time': '09:59:15',
         'aperio.Top': 23.449873,
         'aperio.User': 'b414003d-95c6-48b0-9369-8010ed517ba7',
+        'tiff.ResolutionUnit': 'inch',
         'tiff.ImageDescription': 'Aperio Image Library v11.2.1 \r\n'
                                  '46000x32914 [42673,5576 2220x2967] (240x240) '
                                  'JPEG/RGB Q=30;Aperio Image Library v10.0.51\r\n'
