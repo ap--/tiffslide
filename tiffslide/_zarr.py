@@ -25,6 +25,7 @@ from zarr.core.sync import sync as _sync
 from zarr.storage import FsspecStore
 from zarr.storage import MemoryStore
 
+from tiffslide._bif import open_bif_levels
 from tiffslide._compat import NotTiffFile
 from tiffslide._ndpi import open_scaled_level
 from tiffslide._tilestore import ReadOnlyStore
@@ -268,6 +269,11 @@ def get_zarr_store(
                 for lvl, (idx, scale) in enumerate(scaled_levels)
             }
         )
+
+    # overlapping tiles of ventana files
+    if properties.get("tiffslide.series-stitched") and isinstance(tf, TiffFile):
+        levels = open_bif_levels(tf, threaded=num_decode_threads != 1)
+        return _CompositedStore({str(lvl): s for lvl, s in enumerate(levels)})
 
     # the tiff might contain multiple series that require composition
     composition: SeriesCompositionInfo | None = properties.get(

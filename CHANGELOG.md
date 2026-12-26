@@ -21,6 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   additional levels
 - `tiffslide`: images of Leica SCN files that aren't brightfield are ignored if there
   are brightfield images, like in openslide
+- `tiffslide`: overlapping tiles of Ventana BIF files are stitched. Before, the
+  overlaps were duplicated and everything was shifted. Use `TiffSlide(..., series=0)`
+  to read the tiles without stitching
 
 ### Added
 - `tiffslide`: `TiffSlide` instances can be pickled
@@ -34,8 +37,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   like `4.0` instead of `4.0001`
 - `tiffslide`: add the `macro` associated image, `leica.barcode`, `leica.objective`
   and `tiffslide.region[i].*` properties for Leica SCN files
+- `tiffslide`: add `ventana.*`, `tiffslide.region[i].*`, mpp and objective power
+  properties for Ventana BIF files
 
 ### Changed
+- `tiffslide`: the associated image of Ventana BIF files is called `macro` instead of
+  `overview` like in openslide
 - `tiffslide`: Hamamatsu NDPI files have the same levels as in openslide. The levels
   between the stored ones are decoded from the stored tiles. This changes the index
   of the stored levels, for example level 1 has a downsample of 2 instead of 4
