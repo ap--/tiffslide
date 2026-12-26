@@ -6,7 +6,6 @@ import math
 import os.path
 import threading
 import weakref
-from collections import defaultdict
 from collections.abc import Iterator
 from collections.abc import Mapping
 from fractions import Fraction
@@ -36,6 +35,7 @@ from tifffile import TiffPageSeries
 from tifffile.tifffile import svs_description_metadata
 
 from tiffslide._compat import NotTiffFile
+from tiffslide._leica import parse_leica_scn
 from tiffslide._quickhash import quickhash1_tiff
 from tiffslide._source import SlideSource
 from tiffslide._types import OpenFileLike
@@ -344,10 +344,19 @@ class TiffSlide:
     @cached_property
     def associated_images(self) -> _LazyAssociatedImagesDict:
         """return associated images as a mapping of names to PIL images"""
+        tf = self.ts_tifffile
+        if self._series is None and getattr(tf, "is_scn", False):
+            macro = parse_leica_scn(tf.scn_metadata or "").macro_image
+            if macro is None:
+                return _LazyAssociatedImagesDict([])
+            return _LazyAssociatedImagesDict(
+                [tf.series[macro.series_index]], names=["macro"]
+            )
+
         idx = self.properties["tiffslide.series-index"]
-        series = self.ts_tifffile.series[idx + 1 :]
+        series = tf.series[idx + 1 :]
         if self._series is not None:
-            series = self.ts_tifffile.series[:idx] + series
+            series = tf.series[:idx] + series
         return _LazyAssociatedImagesDict(series)
 
     @cached_property
@@ -656,8 +665,10 @@ class NotTiffSlide(TiffSlide):
 class _LazyAssociatedImagesDict(Mapping[str, Image.Image]):
     """lazily load associated images"""
 
-    def __init__(self, series: list[TiffPageSeries]):
-        self.series_map: dict[str, TiffPageSeries] = {s.name.lower(): s for s in series}
+    def __init__(self, series: list[TiffPageSeries], names: list[str] | None = None):
+        if names is None:
+            names = [s.name.lower() for s in series]
+        self.series_map: dict[str, TiffPageSeries] = dict(zip(names, series))
         self._m: dict[str, Image.Image] = {}
 
     def __repr__(self) -> str:
@@ -979,18 +990,112 @@ class _PropertyParser:
         # parse metadata from scn xml
         desc = self._tf.scn_metadata
         md["tiff.ImageDescription"] = desc
+        md[PROPERTY_NAME_COMMENT] = desc
+        md[PROPERTY_NAME_VENDOR] = "leica"
 
-        # get all leica info
-        md.update(_parse_metadata_leica(desc or ""))
+        collection = parse_leica_scn(desc or "")
+        main_images = collection.main_images
+        if not main_images:
+            raise ValueError("no non-macro images in file")
+        image0 = main_images[0]
+        series0 = self._tf.series[image0.series_index]
 
-        idx = md["tiffslide.series-index"]
-        md.update(self.parse_tiff_tags(self._tf.series[idx]))
+        md.update(self.parse_tiff_tags(series0))
 
-        # fill tile-width / tile-height
-        for lvl, page in enumerate(self._tf.series[idx]):
-            md[f"tiffslide.level[{lvl}].tile-width"] = page.tilewidth
+        leica_md = {
+            "leica.aperture": image0.aperture and float(image0.aperture),
+            "leica.barcode": collection.barcode,
+            "leica.creation-date": image0.creation_date,
+            "leica.device-model": image0.device_model,
+            "leica.device-version": image0.device_version,
+            "leica.illumination-source": image0.illumination_source,
+            "leica.objective": image0.objective and float(image0.objective),
+        }
+        md.update({k: v for k, v in leica_md.items() if v is not None})
+        md[PROPERTY_NAME_OBJECTIVE_POWER] = md.get("leica.objective")
+
+        level_count = min(len(image.dimensions) for image in main_images)
+        # use the highest resolution of the images for each level
+        nm_per_px = [
+            min(image.nm_per_px(lvl) for image in main_images)
+            for lvl in range(level_count)
+        ]
+        for image in main_images:
+            # allow some tolerance for rounded sizes
+            if abs(image.nm_per_px(0) / image0.nm_per_px(0) - 1) > 0.02:
+                raise ValueError(
+                    "the main images have different resolutions and can't be combined."
+                    " Select a single image via TiffSlide(..., series=...)"
+                )
+
+        md[PROPERTY_NAME_MPP_X] = nm_per_px[0] / 1000.0
+        md[PROPERTY_NAME_MPP_Y] = nm_per_px[0] / 1000.0
+
+        # position of the images in level 0
+        x0, y0, x1, y1 = [], [], [], []
+        for idx, image in enumerate(main_images):
+            x = int(image.offset_x_nm / nm_per_px[0])
+            y = int(image.offset_y_nm / nm_per_px[0])
+            width, height = image.dimensions[0].width, image.dimensions[0].height
+            md[f"tiffslide.region[{idx}].x"] = x
+            md[f"tiffslide.region[{idx}].y"] = y
+            md[f"tiffslide.region[{idx}].width"] = width
+            md[f"tiffslide.region[{idx}].height"] = height
+            x0.append(x)
+            y0.append(y)
+            x1.append(x + width)
+            y1.append(y + height)
+        md[PROPERTY_NAME_BOUNDS_X] = min(x0)
+        md[PROPERTY_NAME_BOUNDS_Y] = min(y0)
+        md[PROPERTY_NAME_BOUNDS_WIDTH] = max(x1) - min(x0)
+        md[PROPERTY_NAME_BOUNDS_HEIGHT] = max(y1) - min(y0)
+
+        axes = series0.axes
+        if axes not in ("YXS", "CYX", "YX"):
+            raise NotImplementedError(f"series with axes={axes!r} not supported yet")
+
+        def insert_yx(shape: tuple[int, ...], y: int, x: int) -> tuple[int, ...]:
+            return tuple({"Y": y, "X": x}.get(ax, n) for ax, n in zip(axes, shape))
+
+        # collect level info
+        level_sizes = [
+            (math.ceil(collection.width_nm / nm), math.ceil(collection.height_nm / nm))
+            for nm in nm_per_px
+        ]
+        width0, height0 = level_sizes[0]
+        for lvl, (width, height) in enumerate(level_sizes):
+            page: Any = series0.levels[lvl][0]
+            downsample = (width0 / width + height0 / height) / 2.0
+            md[f"tiffslide.level[{lvl}].downsample"] = downsample
+            md[f"tiffslide.level[{lvl}].height"] = height
+            md[f"tiffslide.level[{lvl}].width"] = width
             md[f"tiffslide.level[{lvl}].tile-height"] = page.tilelength
+            md[f"tiffslide.level[{lvl}].tile-width"] = page.tilewidth
 
+        md["tiffslide.series-index"] = image0.series_index
+        md["tiffslide.series-axes"] = axes
+        md["tiffslide.series-composition"] = SeriesCompositionInfo(
+            level_shapes=[
+                insert_yx(series0.shape, height, width) for width, height in level_sizes
+            ],
+            located_series={
+                image.series_index: [
+                    insert_yx(
+                        (0,) * len(axes),
+                        int(image.offset_y_nm / nm),
+                        int(image.offset_x_nm / nm),
+                    )
+                    for nm in nm_per_px
+                ]
+                for image in main_images
+            },
+        )
+
+        if collection.quickhash_ifd is not None:
+            md[PROPERTY_NAME_QUICKHASH1] = quickhash1_tiff(
+                self._tf.pages[collection.quickhash_ifd],  # type: ignore[arg-type]
+                series0[0],  # type: ignore[arg-type]
+            )
         return md
 
     def parse_ventana(self) -> dict[str, Any]:
@@ -1102,142 +1207,6 @@ def _parse_metadata_aperio(desc: str) -> dict[str, Any]:
     return md
 
 
-def _parse_metadata_leica(image_description: str) -> dict[str, Any]:
-    """return the leica SCN properties"""
-    # todo: clean up. this is pretty convoluted
-    md: dict[str, Any] = {PROPERTY_NAME_COMMENT: image_description}
-
-    dct = _xml_to_dict(image_description)
-    collection = dct["scn"]["collection"]
-
-    slide_x_nm = int(collection["@sizeX"])
-    slide_y_nm = int(collection["@sizeY"])
-
-    first_non_macro_idx: int | None = None
-    lvl_resolutions = defaultdict(list)
-    series_offsets_nm = {}
-    levels_start_x_nm: int | None = None
-    levels_start_y_nm: int | None = None
-    levels_end_x_nm: int | None = None
-    levels_end_y_nm: int | None = None
-
-    for idx, image in enumerate(collection["image"]):
-        image_x_nm = int(image["view"]["@sizeX"])
-        image_y_nm = int(image["view"]["@sizeY"])
-        offset_x_nm = int(image["view"]["@offsetX"])
-        offset_y_nm = int(image["view"]["@offsetY"])
-
-        is_macro_image = (
-            offset_x_nm == 0
-            and offset_y_nm == 0
-            and image_x_nm == slide_x_nm
-            and image_y_nm == slide_y_nm
-        )
-        if is_macro_image:
-            continue
-        if levels_start_x_nm is None or levels_start_x_nm > offset_x_nm:
-            levels_start_x_nm = offset_x_nm
-        if levels_start_y_nm is None or levels_start_y_nm > offset_y_nm:
-            levels_start_y_nm = offset_y_nm
-        level_end_x_nm = offset_x_nm + image_x_nm
-        level_end_y_nm = offset_y_nm + image_y_nm
-        if levels_end_x_nm is None or levels_end_x_nm < level_end_x_nm:
-            levels_end_x_nm = level_end_x_nm
-        if levels_end_y_nm is None or levels_end_y_nm < level_end_y_nm:
-            levels_end_y_nm = level_end_y_nm
-
-        if first_non_macro_idx is None:
-            first_non_macro_idx = idx
-
-            _scan = image["scanSettings"]
-            obj_pow = float(_scan["objectiveSettings"]["objective"])
-            aperture = float(_scan["illuminationSettings"]["numericalAperture"])
-            isource = str(_scan["illuminationSettings"]["illuminationSource"])
-
-            md.update(
-                {
-                    PROPERTY_NAME_VENDOR: "leica",
-                    PROPERTY_NAME_OBJECTIVE_POWER: obj_pow,
-                    "leica.aperture": aperture,
-                    "leica.creation-date": str(image["creationDate"]),
-                    "leica.device-model": str(image["device"]["@model"]),
-                    "leica.device-version": str(image["device"]["@version"]),
-                    "leica.illumination-source": isource,
-                }
-            )
-
-        for lvl, info in enumerate(image["pixels"]["dimension"]):
-            resolution = image_x_nm / int(info["@sizeX"])
-            # image_y_nm / int(info["@sizeY"])  <-- openslide just uses X
-            lvl_resolutions[lvl].append(resolution)
-
-        series_offsets_nm[idx] = offset_y_nm, offset_x_nm
-
-    if not lvl_resolutions:
-        raise ValueError("no non-macro images in file")
-
-    assert levels_start_x_nm is not None
-    assert levels_start_y_nm is not None
-    assert levels_end_x_nm is not None
-    assert levels_end_y_nm is not None
-
-    resolutions0 = np.array(lvl_resolutions[0])
-    # allow some threshold
-    _r_avg = resolutions0.mean()
-    if np.any(np.abs((resolutions0 - _r_avg) / _r_avg) > 0.02):
-        raise ValueError(
-            f"non-macro images vary too much in resolution: {lvl_resolutions[0]!r}"
-        )
-
-    nm_per_px = min(lvl_resolutions[0])
-    mpp = nm_per_px / 1000.0
-    md[PROPERTY_NAME_MPP_X] = mpp
-    md[PROPERTY_NAME_MPP_Y] = mpp
-    md[PROPERTY_NAME_BOUNDS_X] = int(levels_start_x_nm / nm_per_px)
-    md[PROPERTY_NAME_BOUNDS_Y] = int(levels_start_y_nm / nm_per_px)
-    md[PROPERTY_NAME_BOUNDS_WIDTH] = int(
-        (levels_end_x_nm - levels_start_x_nm) / nm_per_px
-    )
-    md[PROPERTY_NAME_BOUNDS_HEIGHT] = int(
-        (levels_end_y_nm - levels_start_y_nm) / nm_per_px
-    )
-    slide_x_px = math.ceil(slide_x_nm / nm_per_px)
-    slide_y_px = math.ceil(slide_y_nm / nm_per_px)
-
-    level_shapes = []
-    located_series = defaultdict(list)
-    for lvl, resolutions in sorted(lvl_resolutions.items()):
-        lvl_nm_per_px = min(resolutions)
-
-        for srs, offset_nm in series_offsets_nm.items():
-            # implicitly assuming axes="YXS" ... (might be wrong?)
-            offset_px = (
-                int(offset_nm[0] / lvl_nm_per_px),
-                int(offset_nm[1] / lvl_nm_per_px),
-                0,
-            )
-            located_series[srs].append(offset_px)
-        assert len(set(map(len, located_series.values()))) == 1
-
-        lvl_size_x = math.ceil(slide_x_nm / lvl_nm_per_px)
-        lvl_size_y = math.ceil(slide_y_nm / lvl_nm_per_px)
-        md[f"tiffslide.level[{lvl}].height"] = lvl_size_y
-        md[f"tiffslide.level[{lvl}].width"] = lvl_size_x
-        md[f"tiffslide.level[{lvl}].downsample"] = (
-            (slide_x_px / lvl_size_x) + (slide_y_px / lvl_size_y)
-        ) / 2.0
-        level_shapes.append((lvl_size_y, lvl_size_x, 3))
-
-    md["tiffslide.series-index"] = first_non_macro_idx
-    md["tiffslide.series-axes"] = "YXS"  # todo: verify
-    md["tiffslide.series-composition"] = SeriesCompositionInfo(
-        level_shapes=level_shapes,
-        located_series=located_series,
-    )
-
-    return md
-
-
 class _IccParser:
     """parse ICC profile from tiff tags"""
 
@@ -1260,31 +1229,6 @@ class _IccParser:
 
 
 # --- helper functions --------------------------------------------------------
-
-
-def _xml_to_dict(xml: str) -> dict[str, Any]:
-    """helper function to convert xml string to a dictionary"""
-    x = ElementTree.fromstring(xml)  # nosec B314
-
-    def _to_dict(e):  # type: ignore
-        tag = e.tag[e.tag.find("}") + 1 :]
-        d = {f"@{k}": v for k, v in e.attrib.items()}
-        for c in e:
-            key, val = _to_dict(c).popitem()
-            if key not in d:
-                d[key] = val
-            elif not isinstance(d[key], list):
-                d[key] = [d[key], val]
-            else:
-                d[key].append(val)
-        if e.text and e.text.strip():
-            if d:
-                d["#text"] = e.text
-            else:
-                d = e.text
-        return {tag: d}
-
-    return _to_dict(x)  # type: ignore
 
 
 def _has_mpp(md: dict[str, Any]) -> bool:

@@ -105,12 +105,14 @@ class SeriesCompositionInfo(TypedDict):
     Notes
     -----
     level_shapes:
-        A list of 3D sizes for each composited level
+        A list of sizes for each composited level
     located_series:
         A dict mapping the TiffFile series index to a list of
-        3D offsets for each level for compositing
+        offsets for each level for compositing
+
+    Sizes and offsets have one item per axis of the series.
 
     """
 
-    level_shapes: list[Size3D]
-    located_series: dict[int, list[Point3D]]
+    level_shapes: list[tuple[int, ...]]
+    located_series: dict[int, list[tuple[int, ...]]]

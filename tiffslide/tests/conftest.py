@@ -293,23 +293,39 @@ _SCN_IMAGE = """
 </image>"""
 
 
-def _write_test_scn(pth, *, regions=SCN_REGIONS, illumination="brightfield"):
-    """write a leica scn file with a macro image and multiple scanned regions"""
-    images = [((0, 0, *SCN_SIZE), [16, 32], 1)]
-    images += [(region, [1, 4], 20) for region in regions]
+def _write_test_scn(
+    pth, *, regions=SCN_REGIONS, illumination=(), macro=True, channels=None
+):
+    """write a leica scn file with a macro image and multiple scanned regions
+
+    Images are brightfield, unless a different `illumination` is provided for
+    the first regions. They are RGB, unless `channels` is provided, which stores
+    every channel as a separate page.
+    """
+    images = [((0, 0, *SCN_SIZE), [16, 32], 1, "brightfield")] if macro else []
+    images += [
+        (
+            region,
+            [1, 4],
+            20,
+            illumination[i] if i < len(illumination) else "brightfield",
+        )
+        for i, region in enumerate(regions)
+    ]
 
     pages = []
     xml_images = []
-    for idx, ((x, y, w, h), downsamples, objective) in enumerate(images):
+    for idx, ((x, y, w, h), downsamples, objective, source) in enumerate(images):
         data = _smooth_image((h, w), seed=idx)
         dimensions = []
-        for r, ds in enumerate(downsamples):
-            level = data[::ds, ::ds]
-            dimensions.append(
-                f'<dimension sizeX="{level.shape[1]}" sizeY="{level.shape[0]}"'
-                f' r="{r}" ifd="{len(pages)}"/>'
-            )
-            pages.append(level)
+        for c in range(channels or 1):
+            for r, ds in enumerate(downsamples):
+                level = data[::ds, ::ds]
+                dimensions.append(
+                    f'<dimension sizeX="{level.shape[1]}" sizeY="{level.shape[0]}"'
+                    f' r="{r}" c="{c}" ifd="{len(pages)}"/>'
+                )
+                pages.append(level[..., c] if channels else level)
         nm = SCN_NM_PER_PX
         xml_images.append(
             _SCN_IMAGE.format(
@@ -322,7 +338,7 @@ def _write_test_scn(pth, *, regions=SCN_REGIONS, illumination="brightfield"):
                 w=w * nm,
                 h=h * nm,
                 objective=objective,
-                illumination=illumination,
+                illumination=source,
             )
         )
     description = (
@@ -339,7 +355,7 @@ def _write_test_scn(pth, *, regions=SCN_REGIONS, illumination="brightfield"):
             tif.write(
                 page,
                 tile=(64, 64),
-                photometric="rgb",
+                photometric="minisblack" if channels else "rgb",
                 compression="deflate",
                 resolution=(20_000, 20_000),
                 resolutionunit="CENTIMETER",
