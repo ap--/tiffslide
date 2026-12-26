@@ -17,9 +17,10 @@ dependencies:
   - pip
 
   # deps
-  - fsspec>=2024.10.0
-  - imagecodecs
-  - pillow>=9.1.0
+  - fsspec>=2024.12.0
+  - imagecodecs>=2026.11.11
+  - numpy>=2.1
+  - pillow>=10.1.0
   - tifffile>=2026.5.2
   - zarr>=3.2,<4.0
 
