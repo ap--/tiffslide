@@ -4,6 +4,7 @@ import io
 import math
 import os.path
 import threading
+import weakref
 from collections import defaultdict
 from collections.abc import Iterator
 from collections.abc import Mapping
@@ -34,6 +35,7 @@ from tifffile import TiffPageSeries
 from tifffile.tifffile import svs_description_metadata
 
 from tiffslide._compat import NotTiffFile
+from tiffslide._source import SlideSource
 from tiffslide._types import OpenFileLike
 from tiffslide._types import PathOrFileOrBufferLike
 from tiffslide._types import SeriesCompositionInfo
@@ -83,10 +85,32 @@ PROPERTY_NAME_BOUNDS_WIDTH = "tiffslide.bounds-width"
 PROPERTY_NAME_BOUNDS_HEIGHT = "tiffslide.bounds-height"
 
 
+# instances that need to reopen their files after a fork
+_forkable_slides: weakref.WeakSet[TiffSlide] = weakref.WeakSet()
+
+
+def _reset_slides_after_fork() -> None:
+    for slide in list(_forkable_slides):
+        slide._after_fork_in_child()
+
+
+# only available on platforms that support fork
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_reset_slides_after_fork)
+
+
 class TiffSlide:
     """
     tifffile backed whole slide image container emulating openslide.OpenSlide
+
+    Notes
+    -----
+    Instances can be pickled and can be used in forked processes. The slide is
+    then opened again in the other process when it's first accessed.
     """
+
+    _tifffile_cls: type[Any] = TiffFile
+    _closed = False
 
     def __init__(
         self,
@@ -106,17 +130,64 @@ class TiffSlide:
         storage_options:
             a dictionary with keyword arguments passed to fsspec
         """
-        # tifffile instance, can raise TiffFileError
-        self._tifffile = _prepare_tifffile(
+        source = SlideSource(
+            _prepare_tifffile,
             filename,
             storage_options=storage_options,
             tifffile_options=tifffile_options,
-            _cls=TiffFile,
+            _cls=self._tifffile_cls,
         )
+        # can raise TiffFileError
+        self._init_from_source(source, open_file=source.open())
 
+    def _init_from_source(self, source: SlideSource, *, open_file: Any) -> None:
+        self._source = source
+        self._open_file = open_file
+        self._init_locks()
+        _forkable_slides.add(self)
+
+    def _init_locks(self) -> None:
         # per-thread zarr_group cache
         self._zarr_local: threading.local = threading.local()
         self._zarr_lock: threading.Lock = threading.Lock()
+        self._open_lock: threading.Lock = threading.Lock()
+
+    def _after_fork_in_child(self) -> None:
+        """stop using resources that are shared with the parent process
+
+        Forked processes share the position of open files, so reading from them
+        in multiple processes returns wrong data.
+        """
+        self._init_locks()
+        self.__dict__.pop("associated_images", None)
+        if not self._closed:
+            self._open_file = None
+
+    @property
+    def _tifffile(self) -> Any:
+        """the object backing the slide, reopened if used in a new process"""
+        if self._open_file is None:
+            with self._open_lock:
+                if self._closed:
+                    raise ValueError("slide is closed")
+                if self._open_file is None:
+                    self._open_file = self._source.reopen()
+        return self._open_file
+
+    def __getstate__(self) -> dict[str, Any]:
+        if self._closed:
+            raise ValueError("can't pickle a closed slide")
+        state: dict[str, Any] = {"_source": self._source}
+        if "properties" in self.__dict__:
+            # prevents parsing the metadata again
+            state["properties"] = self.properties
+        return state
+
+    def __setstate__(self, state: dict[str, Any]) -> None:
+        self.__dict__.update(state)
+        self._open_file = None
+        self._init_locks()
+        _forkable_slides.add(self)
 
     @property
     def ts_tifffile(self) -> TiffFile:
@@ -130,7 +201,7 @@ class TiffSlide:
             raise NotImplementedError(
                 f"instance backed by {type(self._tifffile).__name__}"
             )
-        return self._tifffile
+        return self._tifffile  # type: ignore[return-value]
 
     def __enter__(self) -> TiffSlide:
         return self
@@ -154,7 +225,9 @@ class TiffSlide:
             except AttributeError:
                 pass
             del grp
-        self.ts_tifffile.close()
+        if self._open_file is not None:
+            self._open_file.close()
+        self._closed = True
 
     def __repr__(self) -> str:
         fn = _get_filename(self._tifffile)
@@ -509,23 +582,13 @@ class TiffSlide:
 
 
 class NotTiffSlide(TiffSlide):
-    # noinspection PyMissingConstructor
-    def __init__(
-        self,
-        filename: PathOrFileOrBufferLike,
-        *,
-        tifffile_options: dict[str, Any] | None = None,
-        storage_options: dict[str, Any] | None = None,
-    ) -> None:
-        # tifffile instance, can raise TiffFileError
-        self._tifffile = _prepare_tifffile(  # type: ignore[assignment]
-            filename,
-            storage_options=storage_options,
-            tifffile_options=tifffile_options,
-            _cls=NotTiffFile,
-        )
-        self._zarr_local = threading.local()
-        self._zarr_lock = threading.Lock()
+    """fallback for images that are not tiff files"""
+
+    _tifffile_cls = NotTiffFile
+
+    def _after_fork_in_child(self) -> None:
+        # the decoded image is in memory, no need to open it again
+        self._init_locks()
 
     @classmethod
     def detect_format(
@@ -603,8 +666,8 @@ def _prepare_tifffile(
     storage_options:
         keyword arguments passed to fsspec AbstractFileSystem.open()
     """
-    tf_kw: dict[str, Any] = tifffile_options or {}
-    st_kw: dict[str, Any] = storage_options or {}
+    tf_kw: dict[str, Any] = dict(tifffile_options or {})
+    st_kw: dict[str, Any] = dict(storage_options or {})
 
     def _warn_unused_storage_options(kw: Any) -> None:
         if kw:
