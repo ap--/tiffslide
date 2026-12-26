@@ -17,6 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `tiffslide`: `get_thumbnail(..., use_embedded=True)` only uses the embedded
   thumbnail if both its width and height are large enough
 - `tiffslide`: support reading images and thumbnails from kerchunk-backed slides
+- `tiffslide`: channels and z-planes of Leica SCN files are no longer interpreted as
+  additional levels
+- `tiffslide`: images of Leica SCN files that aren't brightfield are ignored if there
+  are brightfield images, like in openslide
 
 ### Added
 - `tiffslide`: `TiffSlide` instances can be pickled
@@ -28,8 +32,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   file
 - `tiffslide`: add `TiffSlide(..., integer_downsamples=True)` to get exact downsamples
   like `4.0` instead of `4.0001`
+- `tiffslide`: add the `macro` associated image, `leica.barcode`, `leica.objective`
+  and `tiffslide.region[i].*` properties for Leica SCN files
 
 ### Changed
+- `tiffslide`: associated images of Leica SCN files no longer contain the scanned
+  regions that are already part of the slide
 - `tiffslide`: the `tiff.ResolutionUnit` property is lowercase like in openslide,
   for example `centimeter` instead of `CENTIMETER`
 - `tiffslide`: require `imagecodecs>=2026.11.11`, `fsspec>=2024.12.0`,

@@ -122,9 +122,6 @@ def test_tiff_properties(ts_slide, os_slide):
 
 
 def test_quickhash(ts_slide, os_slide, file_name):
-    if matches(file_name, vendor="leica"):
-        pytest.xfail("not implemented for leica")
-
     assert ts_slide.properties["tiffslide.quickhash-1"] == os_slide.properties.get(
         "openslide.quickhash-1"
     )

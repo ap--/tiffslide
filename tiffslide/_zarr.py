@@ -388,11 +388,10 @@ def get_zarr_selection(
 
             overlaps[series_idx] = overlap
 
-        s0, s1, s2 = selection
-        r0 = range(level_shape[0])[s0]
-        r1 = range(level_shape[1])[s1]
-        r2 = range(level_shape[2])[s2 if s2 is not ... else slice(None)]
-        shape = (r0.stop - r0.start, r1.stop - r1.start, r2.stop - r2.start)
+        shape = tuple(
+            len(range(*_as_slice(slc).indices(size)))
+            for size, slc in zip(level_shape, selection)
+        )
         # todo: optimize! In the most common case this should be filled entirely
         out = np.full(shape, fill_value=fill_value, dtype=dtype)
 
@@ -485,12 +484,16 @@ def get_zarr_chunk_sizes(
 # --- helper functions ------------------------------------------------
 
 
+def _as_slice(item: Any) -> slice:
+    return slice(None) if item is ... else item  # type: ignore[no-any-return]
+
+
 def get_overlap(
     selection: Slice3D,
-    cshape: Size3D,
-    offset: Point3D,
-    ashape: Size3D,
-) -> tuple[Slice3D, Slice3D] | None:
+    cshape: tuple[int, ...],
+    offset: tuple[int, ...],
+    ashape: tuple[int, ...],
+) -> tuple[tuple[slice, ...], tuple[slice, ...]] | None:
     """return correct slices for overlapping arrays
 
     CompositedArray
@@ -514,51 +517,17 @@ def get_overlap(
     can be used to assign the overlap correctly to the output array.
 
     """
-    s0, s1, s2 = selection
-    d0, d1, d2 = cshape
-    o0, o1, o2 = offset
-    a0, a1, a2 = ashape
-
-    # dim 0
-    x0, x1, _ = s0.indices(d0)
-    X0 = o0
-    X1 = o0 + a0
-    if X1 < x0 or x1 <= X0:
-        return None
-    # dim 1
-    y0, y1, _ = s1.indices(d1)
-    Y0 = o1
-    Y1 = o1 + a1
-    if Y1 < y0 or y1 <= Y0:
-        return None
-    # dim 2
-    if s2 is Ellipsis:
-        z0, z1 = 0, 1
-    else:
-        z0, z1, _ = s2.indices(d2)
-    Z0 = o2
-    Z1 = o2 + a2
-    if Z1 < z0 or z1 <= Z0:
-        return None
-
-    ix0 = max(x0, X0)
-    iy0 = max(y0, Y0)
-    iz0 = max(z0, Z0)
-    ix1 = min(x1, X1)
-    iy1 = min(y1, Y1)
-    iz1 = min(z1, Z1)
-
-    target = (
-        slice(ix0 - x0, ix1 - x0, 1),
-        slice(iy0 - y0, iy1 - y0, 1),
-        slice(iz0 - z0, iz1 - z0, 1),
-    )
-    source = (
-        slice(ix0 - X0, ix1 - X0, 1),
-        slice(iy0 - Y0, iy1 - Y0, 1),
-        slice(iz0 - Z0, iz1 - Z0, 1),
-    )
-    return target, source
+    target = []
+    source = []
+    for slc, size, start, length in zip(selection, cshape, offset, ashape):
+        x0, x1, _ = _as_slice(slc).indices(size)
+        ix0 = max(x0, start)
+        ix1 = min(x1, start + length)
+        if ix0 >= ix1:
+            return None
+        target.append(slice(ix0 - x0, ix1 - x0, 1))
+        source.append(slice(ix0 - start, ix1 - start, 1))
+    return tuple(target), tuple(source)
 
 
 def verify_located_arrays(
