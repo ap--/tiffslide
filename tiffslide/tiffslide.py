@@ -35,6 +35,7 @@ from tifffile import TiffPageSeries
 from tifffile.tifffile import svs_description_metadata
 
 from tiffslide._compat import NotTiffFile
+from tiffslide._quickhash import quickhash1_tiff
 from tiffslide._source import SlideSource
 from tiffslide._types import OpenFileLike
 from tiffslide._types import PathOrFileOrBufferLike
@@ -832,6 +833,17 @@ class _PropertyParser:
             md["tiff.ResolutionUnit"] = "unknown"
         return md
 
+    def quickhash(self, series: TiffPageSeries) -> str | None:
+        """return the quickhash-1 of the smallest level that's stored in the file"""
+        level_page: Any = series.levels[-1][0]
+        if not isinstance(level_page, TiffPage):
+            # not a tiff file
+            return None
+        if len(level_page.treeindex) > 1:
+            # openslide ignores levels stored in SubIFDs
+            level_page = series[0]
+        return quickhash1_tiff(level_page, self._tf.pages[0])  # type: ignore[arg-type]
+
     @classmethod
     def recover_mpp(cls, md: dict[str, Any]) -> dict[str, Any]:
         """recover mpp from tiff tag properties"""
@@ -877,6 +889,7 @@ class _PropertyParser:
 
         # collect level info
         md.update(self.collect_level_info(series0))
+        md[PROPERTY_NAME_QUICKHASH1] = self.quickhash(series0)
 
         return md
 
@@ -955,6 +968,7 @@ class _PropertyParser:
 
         # collect level info
         md.update(self.collect_level_info(series0))
+        md[PROPERTY_NAME_QUICKHASH1] = self.quickhash(series0)
         return md
 
     def parse_philips_tiff(self) -> dict[str, Any]:
