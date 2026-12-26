@@ -8,9 +8,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
+from collections import OrderedDict
 from collections.abc import AsyncIterator
 from collections.abc import Callable
+from collections.abc import Hashable
 from collections.abc import Iterable
+from concurrent.futures import Future
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 from typing import Any
 from typing import Literal
@@ -32,8 +37,10 @@ if TYPE_CHECKING:
     from zarr.abc.store import ByteRequest
 
 __all__ = [
+    "Mosaic",
     "ReadOnlyError",
     "ReadOnlyStore",
+    "TileCache",
     "TileStore",
     "slice_buffer",
 ]
@@ -231,4 +238,146 @@ class TileStore(ReadOnlyStore):
             isinstance(value, TileStore)
             and self._metadata == value._metadata
             and self._read_chunk == value._read_chunk
+        )
+
+
+class TileCache:
+    """cache for decoded tiles that can be shared between threads
+
+    Tiles that are requested by multiple threads at the same time are only decoded
+    once.
+    """
+
+    def __init__(self, max_bytes: int = 64 * 2**20) -> None:
+        self._max_bytes = max_bytes
+        self._bytes = 0
+        self._lock = threading.Lock()
+        self._tiles: OrderedDict[Hashable, Future[NDArray[Any] | None]] = OrderedDict()
+
+    def get(
+        self, key: Hashable, read: Callable[[], NDArray[Any] | None]
+    ) -> NDArray[Any] | None:
+        with self._lock:
+            future = self._tiles.get(key)
+            if future is not None:
+                self._tiles.move_to_end(key)
+            else:
+                pending = self._tiles[key] = Future()
+        if future is not None:
+            return future.result()
+
+        try:
+            tile = read()
+        except BaseException as err:
+            with self._lock:
+                self._tiles.pop(key, None)
+            pending.set_exception(err)
+            raise
+        pending.set_result(tile)
+
+        with self._lock:
+            self._bytes += 0 if tile is None else tile.nbytes
+            # keep the tile that has just been read, even if it's too large
+            for old_key in list(self._tiles)[:-1]:
+                if self._bytes <= self._max_bytes:
+                    break
+                old = self._tiles[old_key]
+                if old.done():
+                    del self._tiles[old_key]
+                    old_tile = old.result()
+                    self._bytes -= 0 if old_tile is None else old_tile.nbytes
+        return tile
+
+
+@dataclass
+class Mosaic:
+    """an image that's composed of tiles at arbitrary positions
+
+    Tiles are parts of (larger) source images. All attributes are 1D arrays with
+    one item per tile. Tiles are painted in order, so the last one is on top.
+    """
+
+    x: NDArray[np.int64]
+    y: NDArray[np.int64]
+    source: NDArray[np.int64]  # identifies the source image
+    source_x: NDArray[np.int64]
+    source_y: NDArray[np.int64]
+    width: int  # of all tiles
+    height: int
+
+    def _chunk_index(
+        self, shape: tuple[int, ...], chunks: tuple[int, int]
+    ) -> tuple[NDArray[np.int64], NDArray[np.int64]]:
+        """return sorted chunk ids and the corresponding tile indices"""
+        columns = -(-shape[1] // chunks[1])
+        x0, y0 = np.maximum(self.x, 0), np.maximum(self.y, 0)
+        x1 = np.minimum(self.x + self.width, shape[1])
+        y1 = np.minimum(self.y + self.height, shape[0])
+        visible = (x0 < x1) & (y0 < y1)
+        first_row, last_row = y0 // chunks[0], (y1 - 1) // chunks[0]
+        first_column, last_column = x0 // chunks[1], (x1 - 1) // chunks[1]
+
+        ids = [np.empty(0, dtype=np.int64)]
+        tiles = [np.empty(0, dtype=np.int64)]
+        for i in range(self.height // chunks[0] + 2):
+            for j in range(self.width // chunks[1] + 2):
+                row, column = first_row + i, first_column + j
+                mask = visible & (row <= last_row) & (column <= last_column)
+                (selected,) = np.nonzero(mask)
+                ids.append(row[selected] * columns + column[selected])
+                tiles.append(selected)
+        all_ids, all_tiles = np.concatenate(ids), np.concatenate(tiles)
+        order = np.lexsort((all_tiles, all_ids))
+        return all_ids[order], all_tiles[order]
+
+    def open(
+        self,
+        read_source: Callable[[int], NDArray[Any] | None],
+        *,
+        shape: tuple[int, int, int],
+        chunks: tuple[int, int] = (512, 512),
+        dtype: DTypeLike = np.uint8,
+        fill_value: int = 0,
+        threaded: bool = True,
+    ) -> TileStore:
+        """return a zarr store for the image
+
+        Parameters
+        ----------
+        read_source:
+            returns the decoded source image. This should be cached, since multiple
+            tiles and chunks use the same source image.
+        """
+        ids, tiles = self._chunk_index(shape, chunks)
+        columns = -(-shape[1] // chunks[1])
+
+        def read_chunk(row: int, column: int) -> NDArray[Any] | None:
+            chunk_id = row * columns + column
+            start, stop = np.searchsorted(ids, [chunk_id, chunk_id + 1])
+            if start == stop:
+                return None
+            chunk = np.full((*chunks, shape[2]), fill_value, dtype=dtype)
+            y, x = row * chunks[0], column * chunks[1]
+            for tile in tiles[start:stop]:
+                source = read_source(int(self.source[tile]))
+                if source is None:
+                    continue
+                # position of the tile in the chunk
+                tx, ty = int(self.x[tile]) - x, int(self.y[tile]) - y
+                sx, sy = int(self.source_x[tile]), int(self.source_y[tile])
+                x0, y0 = max(tx, 0), max(ty, 0)
+                x1 = min(tx + min(self.width, source.shape[1] - sx), chunks[1])
+                y1 = min(ty + min(self.height, source.shape[0] - sy), chunks[0])
+                if x0 < x1 and y0 < y1:
+                    dx, dy = sx - tx, sy - ty
+                    chunk[y0:y1, x0:x1] = source[y0 + dy : y1 + dy, x0 + dx : x1 + dx]
+            return chunk
+
+        return TileStore(
+            shape=shape,
+            chunks=chunks,
+            dtype=dtype,
+            read_chunk=read_chunk,
+            fill_value=fill_value,
+            threaded=threaded,
         )

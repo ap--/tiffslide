@@ -467,6 +467,103 @@ def ndpi_file(tmp_path_factory):
     yield pth
 
 
+BIF_FRAME = (128, 96)  # width, height
+# rows, columns, start row, start column, x, y (from the bottom of the slide)
+BIF_AREAS = [(4, 5, 0, 0, 0, 150), (2, 3, 4, 2, 260, 0)]
+
+
+def _write_test_bif(
+    pth, *, overlap=(16, 8), areas=BIF_AREAS, direction="RIGHT", tile_info=True
+):
+    """write a ventana bif file with overlapping tiles and return level 0
+
+    In contrast to real files, overlapping parts of the frames are identical. Unless
+    direction is "LEFT", which is only used by the DP 200 scanner, every second
+    overlap differs from `overlap` but has no confidence.
+    """
+    width, height = BIF_FRAME
+    dx, dy = width - overlap[0], height - overlap[1]
+
+    # calculate the position of the areas from the top of the slide
+    tops = [y + (rows - 1) * dy + height for rows, _, _, _, _, y in areas]
+    grid_rows = max(rows + row for rows, _, row, _, _, _ in areas)
+    grid_columns = max(columns + column for _, columns, _, column, _, _ in areas)
+    slide_width = max(
+        x + (columns - 1) * dx + width for _, columns, _, _, x, _ in areas
+    )
+    slide = _smooth_image((max(tops), slide_width))
+    scanned = np.zeros(slide.shape[:2], dtype=bool)
+    tiles = np.full((grid_rows * height, grid_columns * width, 3), 200, dtype="uint8")
+
+    infos, origins = [], []
+    for idx, (rows, columns, start_row, start_column, x, _) in enumerate(areas):
+        y = max(tops) - tops[idx]
+        for row, column in np.ndindex(rows, columns):
+            y0, x0 = y + row * dy, x + column * dx
+            frame = np.s_[y0 : y0 + height, x0 : x0 + width]
+            ty, tx = (start_row + row) * height, (start_column + column) * width
+            tiles[ty : ty + height, tx : tx + width] = slide[frame]
+            scanned[frame] = True
+
+        def tile_number(row, column, rows=rows, columns=columns):
+            """tiles are numbered from the bottom left in alternating directions"""
+            row = rows - 1 - row
+            return row * columns + (columns - 1 - column if row % 2 else column) + 1
+
+        joints = []
+        for row, column in np.ndindex(rows, columns):
+            if column:
+                tile = tile_number(row, column - 1), tile_number(row, column)
+                joints.append((direction, *tile, overlap[0], 0))
+            if row:
+                tile = tile_number(row, column), tile_number(row - 1, column)
+                joints.append(("UP", *tile, 0, overlap[1]))
+        infos.append(
+            f'<ImageInfo AOIScanned="1" AOIIndex="{idx}" NumRows="{rows}"'
+            f' NumCols="{columns}" Width="{width}" Height="{height}"'
+            f' Pos-X="{x}" Pos-Y="{areas[idx][5]}">'
+        )
+        for i, (name, tile1, tile2, overlap_x, overlap_y) in enumerate(joints):
+            ignored = 3 * (i % 2) if direction == "RIGHT" else 0
+            infos.append(
+                f'<TileJointInfo Confidence="{0 if ignored else 98}"'
+                f' Direction="{name}" Tile1="{tile1}" Tile2="{tile2}"'
+                f' OverlapX="{overlap_x + ignored}" OverlapY="{overlap_y + ignored}"/>'
+            )
+        infos.append("</ImageInfo>")
+        origins.append(
+            f'<AOI{idx} OriginX="{start_column * width}" OriginY="{start_row * height}"/>'
+        )
+    iscan = '<iScan Magnification="40" ScanRes="0.25" ScannerModel="iScan" Empty=""/>'
+    encode_info = (
+        f"<EncodeInfo><SlideStitchInfo>{''.join(infos)}</SlideStitchInfo>"
+        f"<AoiOrigin>{''.join(origins)}</AoiOrigin></EncodeInfo>"
+    )
+
+    with tifffile.TiffWriter(pth, bigtiff=True) as tif:
+        kwargs = dict(photometric="rgb", metadata=None)
+        tif.write(
+            _smooth_image((60, 20)),
+            description="Label_Image",
+            extratags=[(700, "B", len(iscan), iscan.encode(), True)],
+            **kwargs,
+        )
+        for level in range(4):
+            ds = 2**level
+            h, w, c = tiles.shape
+            data = tiles.reshape(h // ds, ds, w // ds, ds, c).mean(axis=(1, 3))
+            extratags = [(700, "B", len(encode_info), encode_info.encode(), True)]
+            tif.write(
+                np.rint(data).astype("uint8"),
+                tile=(height, width),
+                description=f"level={level} mag={40 / ds:g} quality=95",
+                extratags=extratags if level == 0 and tile_info else [],
+                **kwargs,
+            )
+    slide[~scanned] = 0
+    return slide
+
+
 def _write_test_jpg(
     pth: os.PathLike[str],
     size: tuple[int, int],

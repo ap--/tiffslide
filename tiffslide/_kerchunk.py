@@ -75,6 +75,12 @@ def to_kerchunk(
     if slide.ts_tifffile.filename is None:
         raise ValueError("can't kerchunk a slide that's not backed by a named file")
 
+    if slide.properties.get("tiffslide.series-stitched"):
+        raise NotImplementedError(
+            "overlapping tiles can't be kerchunked, use TiffSlide(..., series=0) to"
+            " kerchunk the slide without stitching"
+        )
+
     kw = {}
     if templatename is not None:
         kw["templatename"] = templatename

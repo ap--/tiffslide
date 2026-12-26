@@ -34,6 +34,10 @@ from tifffile import TiffPage
 from tifffile import TiffPageSeries
 from tifffile.tifffile import svs_description_metadata
 
+from tiffslide._bif import get_bif_level_downsamples
+from tiffslide._bif import get_bif_series_name
+from tiffslide._bif import parse_bif_layout
+from tiffslide._bif import parse_bif_metadata
 from tiffslide._compat import NotTiffFile
 from tiffslide._leica import parse_leica_scn
 from tiffslide._ndpi import get_ndpi_levels
@@ -359,6 +363,9 @@ class TiffSlide:
         series = tf.series[idx + 1 :]
         if self._series is not None:
             series = tf.series[:idx] + series
+        if getattr(tf, "is_bif", False):
+            names = [get_bif_series_name(s) for s in series]
+            return _LazyAssociatedImagesDict(series, names=names)
         return _LazyAssociatedImagesDict(series)
 
     @cached_property
@@ -935,7 +942,8 @@ class _PropertyParser:
     def parse(self) -> dict[str, Any]:
         fmt = self.detect_format(self._tf)
         # leica files consist of multiple main images
-        is_default_series = self._series == 0 and fmt != "leica"
+        # and series=0 returns the tiles of ventana files without stitching
+        is_default_series = self._series == 0 and fmt not in ("leica", "ventana")
         if self._series is not None and not is_default_series:
             return self.parse_series(self._series, vendor=fmt)
         fmt = fmt.replace("-", "_")  # generic-tiff
@@ -1101,11 +1109,48 @@ class _PropertyParser:
         return md
 
     def parse_ventana(self) -> dict[str, Any]:
-        warn(
-            "no special ventana-format metadata parsing implemented yet!",
-            stacklevel=2,
-        )
-        return self.parse_generic_tiff()
+        """parse Ventana BIF properties"""
+        md = self.new_metadata()
+        series0 = self._tf.series[0]
+        page: TiffPage = series0[0]  # type: ignore[assignment]
+
+        desc = _check_page_description_encoding(page)
+        md["tiff.ImageDescription"] = desc
+        md[PROPERTY_NAME_COMMENT] = desc or None
+        md[PROPERTY_NAME_VENDOR] = "ventana"
+        md["tiffslide.series-index"] = 0
+
+        iscan = parse_bif_metadata(self._tf.pages[0])
+        md.update({f"ventana.{name}": value for name, value in iscan.items()})
+        if "Magnification" in iscan:
+            md[PROPERTY_NAME_OBJECTIVE_POWER] = float(iscan["Magnification"])
+        if "ScanRes" in iscan:
+            md[PROPERTY_NAME_MPP_X] = md[PROPERTY_NAME_MPP_Y] = float(iscan["ScanRes"])
+
+        md.update(self.parse_tiff_tags(series0))
+        if not _has_mpp(md):
+            md.update(self.recover_mpp(md))
+        md.update(self.collect_level_info(series0))
+        md[PROPERTY_NAME_QUICKHASH1] = self.quickhash(series0, page)
+
+        layout = parse_bif_layout(page)
+        if layout is None:
+            # tiles don't overlap
+            return md
+        for idx, area in enumerate(layout.areas):
+            for name, value in zip(("x", "y", "width", "height"), layout.region(area)):
+                md[f"tiffslide.region[{idx}].{name}"] = value
+
+        columns = -(-page.imagewidth // page.tilewidth)
+        rows = -(-page.imagelength // page.tilelength)
+        if not layout.is_regular(columns, rows):
+            for lvl, downsample in enumerate(get_bif_level_downsamples(series0)):
+                width, height = layout.level_size(downsample)
+                md[f"tiffslide.level[{lvl}].downsample"] = downsample
+                md[f"tiffslide.level[{lvl}].width"] = width
+                md[f"tiffslide.level[{lvl}].height"] = height
+            md["tiffslide.series-stitched"] = True
+        return md
 
     def parse_hamamatsu(self) -> dict[str, Any]:
         warn(
@@ -1234,7 +1279,9 @@ class _IccParser:
     def parse(self) -> bytes | None:
         """return the ICC profile if present"""
         page: Any
-        if self._series is None:
+        if self._series is None and self._tf.is_bif:
+            page = self._tf.series[0][0]
+        elif self._series is None:
             page = self._tf.pages[0]
         else:
             page = self._tf.series[self._series][0]
