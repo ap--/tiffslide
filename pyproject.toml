@@ -59,6 +59,12 @@ dicom = [
 xarray = [
   "xarray>=2024.10.0",
 ]
+docs = [
+  "furo",
+  "myst-parser>=4",
+  "sphinx>=8",
+  "tiffslide[xarray]",
+]
 dev = [
   "pydicom>=3.0.2",
   "xarray>=2024.10.0",
