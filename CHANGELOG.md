@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased] - ...
+### Fixed
+- `tiffslide`: support `zarr>=3.5`, which reads parts of uncompressed chunks and
+  caused `NotImplementedError: byte_range=... not supported` when reading regions
+
 ### Changed
 - `ci`: publish to PyPI via trusted publishing only when a GitHub release is
   published (no longer on tag pushes), and stop uploading to TestPyPI
