@@ -127,35 +127,16 @@ def test_quickhash(ts_slide, os_slide, file_name):
     )
 
 
-def test_level_count(ts_slide, os_slide, file_name):
-    if matches(file_name, vendor="hamamatsu"):
-        pytest.xfail("'ndpi' no computed levels")
-
+def test_level_count(ts_slide, os_slide):
     assert ts_slide.level_count == os_slide.level_count
 
 
-def test_level_dimensions(ts_slide, os_slide, file_name):
-    if matches(file_name, vendor="hamamatsu"):
-        pytest.xfail("'ndpi' no computed levels")
-
+def test_level_dimensions(ts_slide, os_slide):
     assert ts_slide.level_dimensions == os_slide.level_dimensions
 
 
-def test_level_downsamples(ts_slide, os_slide, file_name):
-    if matches(file_name, vendor="hamamatsu"):
-        pytest.xfail("'ndpi' no computed levels")
-
+def test_level_downsamples(ts_slide, os_slide):
     assert ts_slide.level_downsamples == os_slide.level_downsamples
-
-
-def test_strict_subset_level_dimensions(ts_slide, os_slide):
-    # test that all available tiffslide levels are in os_slide
-    assert set(ts_slide.level_dimensions).issubset(os_slide.level_dimensions)
-
-
-def test_strict_subset_level_downsamples(ts_slide, os_slide):
-    # test that all available tiffslide downsamples are in os_slide
-    assert set(ts_slide.level_downsamples).issubset(os_slide.level_downsamples)
 
 
 def test_read_region_equality_level_min(ts_slide, os_slide, file_name):

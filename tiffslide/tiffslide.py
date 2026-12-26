@@ -36,6 +36,8 @@ from tifffile.tifffile import svs_description_metadata
 
 from tiffslide._compat import NotTiffFile
 from tiffslide._leica import parse_leica_scn
+from tiffslide._ndpi import get_ndpi_levels
+from tiffslide._ndpi import get_scaled_level_size
 from tiffslide._quickhash import quickhash1_tiff
 from tiffslide._source import SlideSource
 from tiffslide._types import OpenFileLike
@@ -1124,6 +1126,21 @@ class _PropertyParser:
             tag = tags.get(tf_t)
             if tag:
                 md[ts_t] = tag.value
+
+        # add levels that can be decoded from the stored ones
+        series0 = self._tf.series[0]
+        levels = get_ndpi_levels(series0)
+        width0, height0 = series0.shape[1::-1]
+        for lvl, (idx, scale) in enumerate(levels):
+            page: Any = series0.levels[idx][0]
+            width, height, tile_width, tile_height = get_scaled_level_size(page, scale)
+            downsample = (width0 / width + height0 / height) / 2.0
+            md[f"tiffslide.level[{lvl}].downsample"] = downsample
+            md[f"tiffslide.level[{lvl}].height"] = height
+            md[f"tiffslide.level[{lvl}].width"] = width
+            md[f"tiffslide.level[{lvl}].tile-height"] = tile_height
+            md[f"tiffslide.level[{lvl}].tile-width"] = tile_width
+        md["tiffslide.series-scaled-levels"] = levels
 
         md[PROPERTY_NAME_VENDOR] = "hamamatsu"
         if "hamamatsu.SourceLens" in md:

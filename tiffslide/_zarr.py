@@ -5,24 +5,18 @@ provides helpers for handling and compositing arrays and zarr-like groups
 from __future__ import annotations
 
 import asyncio
-import builtins
 import json
 from collections.abc import AsyncIterator
-from collections.abc import Iterable
 from collections.abc import Mapping
 from typing import TYPE_CHECKING
 from typing import Any
-from typing import Literal
 
 import numpy as np
 import zarr
 from fsspec.implementations.reference import ReferenceFileSystem
 from tifffile import TiffFile
 from tifffile.zarr import ZarrTiffStore
-from zarr.abc.store import OffsetByteRequest
-from zarr.abc.store import RangeByteRequest
 from zarr.abc.store import Store
-from zarr.abc.store import SuffixByteRequest
 from zarr.core.buffer import Buffer
 from zarr.core.buffer import BufferPrototype
 from zarr.core.buffer import default_buffer_prototype
@@ -32,6 +26,9 @@ from zarr.storage import FsspecStore
 from zarr.storage import MemoryStore
 
 from tiffslide._compat import NotTiffFile
+from tiffslide._ndpi import open_scaled_level
+from tiffslide._tilestore import ReadOnlyStore
+from tiffslide._tilestore import slice_buffer
 from tiffslide._types import Point3D
 from tiffslide._types import SeriesCompositionInfo
 from tiffslide._types import Size3D
@@ -83,20 +80,6 @@ def _store_list_prefix_sync(store: Store, prefix: str) -> list[str]:
     return list(_sync(_collect()))
 
 
-def _slice_buffer(buffer: Buffer, byte_range: ByteRequest | None) -> Buffer:
-    """return the part of the buffer requested by byte_range"""
-    if byte_range is None:
-        return buffer
-    elif isinstance(byte_range, RangeByteRequest):
-        return buffer[byte_range.start : byte_range.end]
-    elif isinstance(byte_range, OffsetByteRequest):
-        return buffer[byte_range.offset :]
-    elif isinstance(byte_range, SuffixByteRequest):
-        return buffer[max(0, len(buffer) - byte_range.suffix) :]
-    else:
-        raise ValueError(f"unexpected byte_range: {byte_range!r}")
-
-
 class _TiffStore(ZarrTiffStore):
     """ZarrTiffStore with support for byte range requests
 
@@ -113,10 +96,10 @@ class _TiffStore(ZarrTiffStore):
         buffer: Buffer | None = await super().get(key, prototype)
         if buffer is None:
             return None
-        return _slice_buffer(buffer, byte_range)
+        return slice_buffer(buffer, byte_range)
 
 
-class _CompositedStore(Store):
+class _CompositedStore(ReadOnlyStore):
     """prefix-routing zarr v3 Store that mounts child stores under prefixes"""
 
     _stores: dict[str, Store]
@@ -175,29 +158,12 @@ class _CompositedStore(Store):
             return True
         return bool(await self._base.exists(key))
 
-    async def set(self, key: str, value: Buffer) -> None:
-        raise ReadOnlyError()
-
-    async def set_partial_values(
-        self,
-        key_start_values: Iterable[tuple[str, int, bytes | bytearray | memoryview]],
-    ) -> None:
-        raise ReadOnlyError()
-
-    async def delete(self, key: str) -> None:
-        raise ReadOnlyError()
-
     async def list(self) -> AsyncIterator[str]:
         for prefix, store in self._stores.items():
             async for key in store.list():
                 yield f"{prefix}/{key}"
         async for key in self._base.list():
             yield key
-
-    async def list_prefix(self, prefix: str) -> AsyncIterator[str]:
-        async for key in self.list():
-            if key.startswith(prefix):
-                yield key
 
     async def list_dir(self, prefix: str) -> AsyncIterator[str]:
         if prefix:
@@ -222,42 +188,12 @@ class _CompositedStore(Store):
             for p in self._stores:
                 yield p
 
-    @property
-    def supports_writes(self) -> bool:
-        return False
-
-    @property
-    def supports_deletes(self) -> bool:
-        return False
-
-    @property
-    def supports_partial_writes(self) -> Literal[False]:
-        return False
-
-    @property
-    def supports_listing(self) -> bool:
-        return True
-
-    async def get_partial_values(
-        self,
-        prototype: BufferPrototype,
-        key_ranges: Iterable[tuple[str, ByteRequest | None]],
-    ) -> builtins.list[Buffer | None]:
-        return [
-            await self.get(key, prototype, byte_range=byte_range)
-            for key, byte_range in key_ranges
-        ]
-
     def __eq__(self, value: object) -> bool:
         return (
             isinstance(value, _CompositedStore)
             and self._stores == value._stores
             and self._base == value._base
         )
-
-
-class ReadOnlyError(Exception):
-    """raised when write operations are attempted on a read-only store"""
 
 
 def _get_series_zarr(
@@ -315,6 +251,23 @@ def get_zarr_store(
     """
     if tf is None:
         raise NotImplementedError("support in future versions")
+
+    # levels that are created from the stored levels
+    scaled_levels = properties.get("tiffslide.series-scaled-levels")
+    if scaled_levels and isinstance(tf, TiffFile):
+        series = tf.series[properties["tiffslide.series-index"]]
+        return _CompositedStore(
+            {
+                str(lvl): (
+                    _TiffStore(series, level=idx, maxworkers=num_decode_threads)
+                    if scale == 1
+                    else open_scaled_level(
+                        series, idx, scale, threaded=num_decode_threads != 1
+                    )
+                )
+                for lvl, (idx, scale) in enumerate(scaled_levels)
+            }
+        )
 
     # the tiff might contain multiple series that require composition
     composition: SeriesCompositionInfo | None = properties.get(
@@ -402,15 +355,20 @@ def get_zarr_selection(
     return out
 
 
-def _unwrap_to_zarrtiffstore(store: Store) -> ZarrTiffStore:
-    """navigate the store wrapper chain to find the underlying ZarrTiffStore"""
+def _unwrap_to_zarrtiffstore(store: Store, level: int) -> tuple[ZarrTiffStore, int]:
+    """return the underlying ZarrTiffStore and the level in this store"""
     if isinstance(store, ZarrTiffStore):
-        return store
+        return store, level
 
-    if isinstance(store, _CompositedStore) and {"0"} == set(store._stores):
-        inner = store._stores["0"]
-        if isinstance(inner, ZarrTiffStore):
-            return inner
+    if isinstance(store, _CompositedStore):
+        inner: Store | None
+        if {"0"} == set(store._stores):
+            inner = store._stores["0"]
+        else:
+            inner = store._stores.get(str(level))
+            level = 0
+        if isinstance(inner, ZarrTiffStore) and not inner.is_multiscales:
+            return inner, level
 
     raise NotImplementedError(f"store type: {type(store).__name__!r}")
 
@@ -427,7 +385,7 @@ def get_zarr_chunk_sizes(
 
     """
     store = grp.store
-    tiff_store = _unwrap_to_zarrtiffstore(store)
+    tiff_store, level = _unwrap_to_zarrtiffstore(store, level)
 
     # determine the level prefix and read metadata via zarr v3 zarr.json keys
     if tiff_store.is_multiscales:

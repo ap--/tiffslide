@@ -3,9 +3,12 @@ from __future__ import annotations
 import enum
 import hashlib
 import http.client
+import io
 import os
 import pathlib
+import re
 import shutil
+import struct
 import sys
 import urllib.request
 from itertools import cycle
@@ -18,6 +21,7 @@ import numpy as np
 import pytest
 import tifffile
 from imagecodecs import imwrite
+from PIL import Image
 
 # openslide aperio test images (CC0-1.0), tried in order
 IMAGES_BASE_URLS = (
@@ -368,6 +372,98 @@ def _write_test_scn(
 def scn_file(tmp_path_factory):
     pth = tmp_path_factory.mktemp("test_scn").joinpath("test.scn")
     _write_test_scn(pth)
+    yield pth
+
+
+NDPI_SIZE = (1024, 640)  # width, height
+NDPI_TILE = (128, 8)
+
+
+def _write_test_ndpi(pth):
+    """write a ndpi file with two levels
+
+    The first level consists of tiles that are separated by restart markers. The
+    file is written manually, because ndpi files are tiffs with 64-bit offsets.
+    """
+    data = _smooth_image(NDPI_SIZE[::-1])
+    out = io.BytesIO()
+    out.write(b"II*\0" + bytes(8))
+    offset_position = 4  # of the offset to the next directory
+
+    for downsample in (1, 4):
+        level = data[::downsample, ::downsample]
+        kwargs = {}
+        if downsample == 1:
+            kwargs["restart_marker_blocks"] = NDPI_TILE[0] // 8
+        with io.BytesIO() as f:
+            Image.fromarray(level).save(
+                f, "JPEG", quality=95, subsampling="4:4:4", **kwargs
+            )
+            jpeg = f.getvalue()
+
+        jpeg_offset = out.tell()
+        out.write(jpeg)
+        resolution = struct.pack("<II", 20_000, downsample)
+        # tag, type, count, value
+        tags = [
+            (256, "I", 1, level.shape[1]),
+            (257, "I", 1, level.shape[0]),
+            (258, "H", 3, struct.pack("<HHH", 8, 8, 8)),
+            (259, "H", 1, 7),
+            (262, "H", 1, 6),
+            (271, "s", 10, b"Hamamatsu\0"),
+            (272, "s", 11, b"NanoZoomer\0"),
+            (273, "I", 1, jpeg_offset),
+            (277, "H", 1, 3),
+            (278, "I", 1, level.shape[0]),
+            (279, "I", 1, len(jpeg)),
+            (282, "R", 1, resolution),
+            (283, "R", 1, resolution),
+            (296, "H", 1, 3),
+            (530, "H", 2, (1 << 16) + 1),
+            (65420, "I", 1, 1),
+            (65421, "f", 1, struct.unpack("<I", struct.pack("<f", 20 / downsample))[0]),
+            (65422, "i", 1, 0),
+            (65423, "i", 1, 0),
+            (65424, "i", 1, 0),
+        ]
+        if downsample == 1:
+            if b"\xff\xdd" not in jpeg:
+                pytest.skip("restart markers require a newer version of pillow")
+            scan = jpeg.index(b"\xff\xda") + 2
+            start = scan + int.from_bytes(jpeg[scan : scan + 2], "big")
+            markers = re.finditer(rb"\xff[\xd0-\xd7]", jpeg[start:])
+            starts = [start] + [start + m.end() for m in markers]
+            starts_bytes = struct.pack(f"<{len(starts)}I", *starts)
+            tags.append((65426, "I", len(starts), starts_bytes))
+
+        dtypes = {"s": 2, "H": 3, "I": 4, "R": 5, "i": 9, "f": 11}
+        entries = []
+        for tag, dtype, count, value in tags:
+            if isinstance(value, bytes):
+                out.write(bytes(out.tell() % 2))
+                offset = out.tell()
+                out.write(value)
+                value = offset
+            entries.append(struct.pack("<HHII", tag, dtypes[dtype], count, value))
+
+        out.write(bytes(out.tell() % 2))
+        directory = out.tell()
+        out.seek(offset_position)
+        out.write(struct.pack("<Q", directory))
+        out.seek(directory)
+        out.write(struct.pack("<H", len(entries)) + b"".join(entries))
+        offset_position = out.tell()
+        # next directory, and the upper 32 bits of all values
+        out.write(bytes(8 + 4 * len(entries)))
+
+    pathlib.Path(pth).write_bytes(out.getvalue())
+
+
+@pytest.fixture(scope="session")
+def ndpi_file(tmp_path_factory):
+    pth = tmp_path_factory.mktemp("test_ndpi").joinpath("test.ndpi")
+    _write_test_ndpi(pth)
     yield pth
 
 

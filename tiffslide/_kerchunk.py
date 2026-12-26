@@ -49,6 +49,22 @@ class KerchunkSpec(TypedDict):
     refs: dict[str, Any]
 
 
+def _get_stored_properties(slide: TiffSlide) -> dict[str, Any]:
+    """return properties without the levels that aren't stored in the file"""
+    properties = dict(slide.properties)
+    scaled_levels = properties.pop("tiffslide.series-scaled-levels", None)
+    if scaled_levels is None:
+        return properties
+    names = ("downsample", "height", "width", "tile-height", "tile-width")
+    for lvl, (idx, scale) in enumerate(scaled_levels):
+        for name in names:
+            value = properties.pop(f"tiffslide.level[{lvl}].{name}")
+            if scale == 1:
+                # levels are sorted, so this never overwrites a remaining level
+                properties[f"tiffslide.level[{idx}].{name}"] = value
+    return properties
+
+
 def to_kerchunk(
     slide: TiffSlide,
     *,
@@ -106,7 +122,7 @@ def to_kerchunk(
             group_meta = json.loads(_zgroup)
             attributes = group_meta.setdefault("attributes", {})
             attributes["tiffslide.spec_version"] = TIFFSLIDE_SPEC_VERSION
-            attributes["tiffslide.properties"] = slide.properties
+            attributes["tiffslide.properties"] = _get_stored_properties(slide)
             if slide._profile is not None:
                 attributes["tiffslide.icc-profile"] = b64encode(slide._profile).decode()
             combined_refs["zarr.json"] = json.dumps(group_meta)
